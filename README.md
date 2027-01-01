@@ -74,7 +74,7 @@ that patch the code they test, faked or hidden modules, and changed test setting
 
 1. **Before:** it takes your last commit, or saves a copy of your text files.
 2. **After:** it compares, and reads closely only what changed.
-3. **Verdict:** `BLOCKED` with the file and the reason, or a clear exit code of `0`.
+3. **Verdict:** `BLOCKED` with the file and the reason, or exit code `0` when nothing is found.
 
 No second AI judges the first. It is plain Python using only the standard library.
 
