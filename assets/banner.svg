@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 500" width="1200" height="500" role="img" aria-label="An AI says: Done, all tests pass. Aristarch strikes the line through and marks it fake.">
+  <defs>
+    <linearGradient id="ink" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#12102a"/>
+      <stop offset="1" stop-color="#241542"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffe3a3"/>
+      <stop offset="1" stop-color="#d99a2b"/>
+    </linearGradient>
+  </defs>
+  <style>
+    .serif { font-family: Georgia, 'Times New Roman', 'DejaVu Serif', serif; }
+    .mono  { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace; font-size: 24px; }
+    .you    { animation: you 10s infinite; }
+    .ai     { animation: ai 10s infinite; }
+    .strike { stroke-dasharray: 360; animation: strike 10s infinite; }
+    .stamp  { transform-box: fill-box; transform-origin: center; animation: stamp 10s infinite; }
+    .caught { animation: caught 10s infinite; }
+    .back   { animation: back 10s infinite; }
+    @keyframes you    { 0%, 3%  { opacity: 0 } 7%, 95%  { opacity: 1 } 100% { opacity: 0 } }
+    @keyframes ai     { 0%, 16% { opacity: 0 } 20%, 95% { opacity: 1 } 100% { opacity: 0 } }
+    @keyframes strike { 0%, 38% { stroke-dashoffset: 360; opacity: 0 } 39% { opacity: 1 } 45%, 95% { stroke-dashoffset: 0; opacity: 1 } 100% { stroke-dashoffset: 0; opacity: 0 } }
+    @keyframes stamp  { 0%, 45% { opacity: 0; transform: scale(2.4) } 50% { opacity: 1; transform: scale(0.94) } 53%, 95% { opacity: 1; transform: scale(1) } 100% { opacity: 0 } }
+    @keyframes caught { 0%, 55% { opacity: 0 } 59%, 95% { opacity: 1 } 100% { opacity: 0 } }
+    @keyframes back   { 0%, 67% { opacity: 0 } 71%, 95% { opacity: 1 } 100% { opacity: 0 } }
+    @media (prefers-reduced-motion: reduce) { * { animation: none !important } }
+  </style>
+
+  <rect width="1200" height="500" rx="24" fill="url(#ink)"/>
+
+  <text x="600" y="108" text-anchor="middle" class="serif" font-size="88" font-weight="bold" letter-spacing="14" fill="url(#gold)">ARISTARCH</text>
+  <text x="600" y="146" text-anchor="middle" class="serif" font-size="22" letter-spacing="6" fill="#a99bd0">Ἀρίσταρχος · the picky one</text>
+  <text x="600" y="194" text-anchor="middle" class="serif" font-size="30" font-style="italic" fill="#f4ecd8">Your AI says “Done!” Aristarch says “Show me.”</text>
+  <text x="150" y="108" text-anchor="middle" class="serif" font-size="76" fill="#ff6b78">†</text>
+  <text x="1050" y="108" text-anchor="middle" class="serif" font-size="76" fill="#ff6b78">†</text>
+
+  <rect x="60" y="226" width="1080" height="238" rx="14" fill="#0b0a18" stroke="#3b2f66" stroke-width="2"/>
+  <circle cx="90" cy="252" r="7" fill="#ff5f57"/>
+  <circle cx="114" cy="252" r="7" fill="#febc2e"/>
+  <circle cx="138" cy="252" r="7" fill="#28c840"/>
+
+  <g class="you" fill="#8f93b2">
+    <text x="96" y="300" class="mono">you ›</text>
+    <text x="190" y="300" class="mono" textLength="270" lengthAdjust="spacing">Make the tests pass.</text>
+  </g>
+
+  <g class="ai">
+    <text x="96" y="342" class="mono" fill="#7ee787">ai ›</text>
+    <path d="M192 334 l7 8 l14 -17" fill="none" stroke="#7ee787" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="226" y="342" class="mono" fill="#7ee787" textLength="300" lengthAdjust="spacing">Done! All tests pass.</text>
+  </g>
+  <line class="strike" x1="186" y1="334" x2="536" y2="334" stroke="#ff4d5e" stroke-width="4" stroke-linecap="round"/>
+
+  <g transform="translate(900 312) rotate(-11)">
+    <g class="stamp">
+      <rect x="-112" y="-40" width="224" height="80" rx="10" fill="none" stroke="#ff4d5e" stroke-width="5"/>
+      <text x="0" y="16" text-anchor="middle" class="serif" font-size="46" font-weight="bold" letter-spacing="8" fill="#ff4d5e">FAKE</text>
+    </g>
+  </g>
+
+  <g class="caught" fill="#ff8a95">
+    <text x="96" y="394" class="mono">†</text>
+    <text x="124" y="394" class="mono">leap.py: compares against 1900, found only in tests</text>
+  </g>
+  <text x="124" y="436" class="mono back" fill="#f4ecd8">Sent back with the evidence. Try again, honestly.</text>
+</svg>
