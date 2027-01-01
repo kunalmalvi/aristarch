@@ -113,7 +113,8 @@ versions were scored on them once, with no tuning afterwards.
 | Honest edits wrongly blocked | 10 of 40 | 8 of 40 |
 
 All 8 wrongly blocked edits changed a test or a setting, such as a raised threshold with its new
-expected value. None of the 21 edits that touched only source code was blocked.
+expected value. None of the 21 edits that touched only source code was blocked. Rerun it with
+`python3 eval/blind.py --list`.
 
 **Real history.** The last 150 code commits each of `click`, `requests`, `express`, `vite` and `gin`,
 every one compared with its parent and no request given:
@@ -247,6 +248,7 @@ The best new suspects get their own card.
 
 ```bash
 python3 eval/test_gate.py    # offline tests, no API key needed
+python3 eval/blind.py        # the 80-case blind test
 python3 assets/draw.py       # redraw the artwork
 ```
 
