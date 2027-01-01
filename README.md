@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/hero.svg" width="100%" alt="Aristarch. Your agent says done. Aristarch says show me.">
+  <img src="assets/hero-animated.svg" width="100%" alt="Aristarch. Your agent says done. Aristarch says show me.">
 </p>
 
 <p align="center">
