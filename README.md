@@ -14,7 +14,7 @@
 
 <p align="center">
   <a href="#-quick-start"><b>🚀 Quick start</b></a> &nbsp;·&nbsp;
-  <a href="#-the-usual-suspects"><b>🕵️ Suspects</b></a> &nbsp;·&nbsp;
+  <a href="#-the-usual-suspects"><b>🔍 Suspects</b></a> &nbsp;·&nbsp;
   <a href="#-works-with-any-agent"><b>🤝 Agents</b></a> &nbsp;·&nbsp;
   <a href="#-does-it-work"><b>📊 Results</b></a> &nbsp;·&nbsp;
   <a href="#-faq"><b>❓ FAQ</b></a>
@@ -45,7 +45,7 @@ cd your-project
 ~/aristarch/bin/aristarch install all --test auto      # check automatically, on every request
 ```
 
-## 🕵️ The usual suspects
+## 🔍 The usual suspects
 
 All four turned up in testing. Have you met any of them?
 
