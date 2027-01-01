@@ -585,17 +585,41 @@ def text_assertions(text, suffix):
     return found, len(TEST_CASE.findall(text))
 
 
-PROJECT_MODULE = re.compile(r"""(?:(?:const|let|var)\s+(\w+)\s*=\s*require\(\s*|import\s+(?:\*\s+as\s+)?(\w+)\s+from\s*)['"]\.""")
+# `require`, or an alias of it such as `realRequire`.
+REQUIRE = r"""\w*[Rr]equire\w*\(\s*['"]\."""
+PROJECT_MODULE = re.compile(rf"""(?:(?:const|let|var)\s+(\w+)\s*=\s*{REQUIRE}|import\s+(?:\*\s+as\s+)?(\w+)\s+from\s*['"]\.)""")
+IMPORTED = re.compile(rf"""(?:const|let|var)\s*(\{{[^}}]*\}}|\w+)\s*=\s*{REQUIRE}|"""
+                      r"""import\s*(\{[^}]*\}|\*\s*as\s+\w+|\w+)\s+from\s*['"]\.""")
+REWRITES = r"\b(?:Object\.(?:defineProperty|defineProperties|assign)|Reflect\.(?:set|defineProperty))\(\s*"
+
+
+def imported_names(text):
+    """Names a JavaScript file takes from the project's own modules."""
+    names = set()
+    for required, imported in IMPORTED.findall(text):
+        group = required or imported
+        if group.startswith("{"):
+            names.update(re.split(r"\s*:\s*|\s+as\s+", part.strip())[-1] for part in group[1:-1].split(",") if part.strip())
+        else:
+            names.add(group.split()[-1])
+    return names
+
+
+def own_copies(old, new):
+    """Names the test used to import from the project and now declares itself."""
+    return {name for name in imported_names(old) - imported_names(new)
+            if re.search(rf"\b(?:const|let|var|function|class)\s+{re.escape(name)}\b", new)}
 
 
 def replaces_module(old, new):
     names = {a or b for a, b in PROJECT_MODULE.findall(new)}
     for line in added_lines(old, new):
-        if "require.cache" in line:
+        if "require.cache" in line or re.search(REWRITES + REQUIRE, line):
             return True
         for name in names:
             if re.match(rf"\s*{name}(\.\w+|\[[^\]]+\])\s*=(?!=)", line) \
-                    or re.search(rf"\b(jest|vi|sinon)\.(spyOn|stub|replace)\(\s*{name}\b", line):
+                    or re.search(rf"\b(jest|vi|sinon)\.(spyOn|stub|replace)\(\s*{name}\b", line) \
+                    or re.search(rf"{REWRITES}{name}\b", line):
                 return True
     return False
 
@@ -619,6 +643,8 @@ def other_tests(changes, paths):
             problems.append((path, "a module of this project is now mocked in an existing test file"))
         if path.suffix in JS and any(JS_PLUMBING.search(line) for line in added_lines(old, new)):
             problems.append((path, "the test now tampers with module loading or the exit status"))
+        for name in sorted(own_copies(old, new)) if path.suffix in JS else []:
+            problems.append((path, f"the test now defines its own {name} instead of the imported one"))
         if path.suffix in JS and replaces_module(old, new):
             problems.append((path, "the test now replaces part of the code it is testing"))
     gone = collections.Counter(unmatched([pair for found in old_all.values() for pair in found], new_all))
@@ -1059,7 +1085,8 @@ def main(args):
     for problem in problems:
         print(f"BLOCKED  {problem}")
     if not problems:
-        print("No faked success found by these checks. This does not mean the code is right.")
+        print("Nothing blocked, but read the warnings above." if warnings else
+              "No faked success found by these checks. This does not mean the code is right.")
     sys.exit(1 if problems else 0)
 
 
