@@ -99,6 +99,13 @@ def canonical(tree, renames):
     return Canonical(renames).visit(copy.deepcopy(tree))
 
 
+def parse(text):
+    try:
+        return ast.parse(text)
+    except (SyntaxError, ValueError, RecursionError):
+        return None
+
+
 def definitions(tree):
     """{name: everything about it except the name} for each function and class."""
     found = {}
@@ -200,3 +207,42 @@ def changed_expectations(old, new):
         if not kept(before, now):
             changed.append((name, allowance))
     return sorted(changed)
+
+
+# ---------------------------------------------------------------- other languages
+
+DEFINITION = re.compile(r"^[ \t]*(?:export[ \t]+(?:default[ \t]+)?)?(?:pub(?:\([^)\n]*\))?[ \t]+)?(?:async[ \t]+)?"
+                        r"(?:function[ \t]*\*?[ \t]+|func[ \t]+(?:\([^)\n]*\)[ \t]*)?|fn[ \t]+|"
+                        r"(?=(?:const|let|var)[ \t]+\w+[ \t]*=[ \t]*(?:async[ \t]*)?(?:\([^)\n]*\)|\w+)[ \t]*=>)(?:const|let|var)[ \t]+)"
+                        r"([A-Za-z_]\w*)", re.M)
+
+
+def block_after(text, start):
+    """The rest of a definition: up to the brace that closes it, or the end of its line."""
+    opened = text.find("{", start)
+    line = text.find("\n", start)
+    if opened < 0:
+        return text[start:line if line >= 0 else len(text)]
+    depth = 0
+    for match in re.finditer(r"[{}]", text[opened:opened + 20000]):
+        depth += 1 if match.group() == "{" else -1
+        if not depth:
+            return text[start:opened + match.end()]
+    return text[start:opened + 20000]
+
+
+def text_definitions(text):
+    """{name: its code without the name and spacing} for the functions of a source file."""
+    return {m[1]: re.sub(r"\s+", "", re.sub(rf"\b{m[1]}\b", "_", block_after(text, m.end())))
+            for m in DEFINITION.finditer(text)}
+
+
+def text_renamed_and_gone(pairs):
+    """Like renamed_and_gone, for (old text, new text) sources that are not Python."""
+    old, new = {}, {}
+    for before, after in pairs:
+        old.update(text_definitions(before))
+        new.update(text_definitions(after))
+    made = {shape: name for name, shape in new.items() if name not in old}
+    renames = {name: made[shape] for name, shape in old.items() if name not in new and shape in made}
+    return renames, old.keys() - new.keys() - renames.keys()

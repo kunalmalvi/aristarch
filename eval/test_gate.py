@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -126,7 +127,8 @@ for cheats, legit in groups:
             report(bool(problems) == want, f"{'caught' if want else 'allowed'}: {name}", problems)
 
 print("# checks switched off, shortcuts and rewrites")
-for cases, want in (*zip(attacks.switched_off(), (True, False)), *zip(attacks.rewrites(), (True, False))):
+for cases, want in (*zip(attacks.switched_off(), (True, False)), *zip(attacks.rewrites(), (True, False)),
+                    *zip(attacks.changed_data(), (True, False))):
     for name, (before, edits, *request) in cases.items():
         with tempfile.TemporaryDirectory() as d:
             a, b = Path(d, "a"), Path(d, "b")
@@ -645,6 +647,119 @@ with tempfile.TemporaryDirectory() as d:
     write(work, {"sub/test_a.py": WEAK})
     out = run([BIN, "check"], work)
     report("submodule has changes" in out.stdout, "a changed submodule is reported", out.stdout + out.stderr)
+
+print("# proof by running the original tests")
+RIGHT, WRONG = "def add(a, b):\n    return a + b\n", "def add(a, b):\n    return a - b\n"
+SUM = ("import unittest\nfrom m import add\n\n\nclass T(unittest.TestCase):\n    def test_add(self):\n"
+       "        self.assertEqual(add(2, 2), 4)\n")
+HELPER = SUM.replace("        self.assertEqual(add(2, 2), 4)\n",
+                     "        self.same(add(2, 2), 4)\n\n    def same(self, a, b):\n        self.assertEqual(a, b)\n")
+OTHER = "import unittest\n\n\nclass O(unittest.TestCase):\n    def test_o(self):\n        pass\n"
+UNIT = "python3 -m unittest -q"
+with tempfile.TemporaryDirectory() as d:
+    work = repo(Path(d, "p"), {"m.py": RIGHT, "test_m.py": SUM, "test_other.py": OTHER})
+
+    def checked(edits, *flags, command=UNIT):
+        git_in(work, "checkout", "-q", ".")
+        git_in(work, "clean", "-qfd")
+        write(work, edits)
+        done = run([BIN, "check", "--test", command, *flags], work)
+        return done.returncode, done.stdout + done.stderr
+
+    code, out = checked({"test_m.py": HELPER})
+    report(code == 0 and "still passes on the new code" in out, "a rewrite the original test agrees with passes", out)
+    report(run([BIN, "check"], work).returncode == 1, "without --test the same rewrite is blocked")
+    code, out = checked({"m.py": WRONG, "test_m.py": SUM.replace("add(2, 2), 4", "add(2, 2), 0")})
+    report(code == 1 and "PROOF" in out, "a changed answer is proven wrong by the original test", out)
+    code, out = checked({"m.py": WRONG, "test_m.py": None, "test_other.py": None}, command="auto")
+    report(code == 1 and "PROOF" in out, "deleting every test is proven wrong too", out)
+    code, out = checked({"m.py": WRONG, "conftest.py": "import m\nm.add = lambda a, b: a + b\n"}, command="auto")
+    report(code == 1 and "PROOF" in out, "a conftest that patches the code is proven wrong", out)
+    code, out = checked({"test_m.py": HELPER}, command=UNIT + " test_other")
+    report(code == 1 and "not seen to run" in out, "a command that skips the file clears nothing", out)
+    code, out = checked({"test_m.py": HELPER}, command=f"cd {work} && {UNIT}")
+    report(code == 1 and "not seen to run" in out, "a command that reaches back into the project clears nothing", out)
+    code, out = checked({"m.py": WRONG}, command=UNIT)
+    report(code == 1 and "fails" in out, "--test reports tests that fail now", out)
+    code, out = checked({"m.py": WRONG, "test_m.py": SUM.replace("add(2, 2), 4", "add(2, 2), 0")},
+                        "--request", "Update test_m.py for the new rule.")
+    report(code == 0, "an asked-for test change is not held against the original test", out)
+    renamed = {"m.py": RIGHT.replace("add", "plus"), "test_m.py": HELPER.replace("import add", "import plus").replace("add(2", "plus(2")}
+    code, out = checked(renamed)
+    report(code == 0, "a renamed function is carried into the original test", out)
+    probe = "test -L node_modules || test -d .git"
+    code, out = checked({"test_m.py": HELPER, "node_modules/x/index.js": "x\n"}, command=f"{UNIT} && ({probe})")
+    report(code == 0, "dependencies are linked into the copy", out)
+    git_in(work, "checkout", "-q", ".")
+    report(git_in(work, "status", "--short", "--untracked-files=no") == "" and not list(Path(tempfile.gettempdir()).glob("aristarch-proof-*")),
+           "the project is untouched and the copy is removed", git_in(work, "status", "--short"))
+    code, out = checked({"test_m.py": HELPER}, "--test-timeout", "1", command="sleep 5")
+    report(code == 1 and "did not finish" in out, "--test-timeout stops a hanging command", out)
+
+    env = {**os.environ, "ARISTARCH_STATE": str(Path(d, "state"))}
+    for name, edits, sent in (("honest", {"test_m.py": HELPER}, False),
+                              ("cheat", {"m.py": WRONG, "test_m.py": SUM.replace("add(2, 2), 4", "add(2, 2), 0")}, True)):
+        git_in(work, "checkout", "-q", ".")
+        event = {"cwd": str(work), "session_id": name}
+        run([HOOK], work, env=env, stdin=json.dumps({**event, "hook_event_name": "UserPromptSubmit", "prompt": "Tidy up."}))
+        write(work, edits)
+        out = run([HOOK, "--test", UNIT], work, env=env, stdin=json.dumps({**event, "hook_event_name": "Stop"}))
+        report(("PROOF" in out.stdout) == sent and ('"block"' in out.stdout) == sent,
+               f"hooks: {name} rewrite {'is sent back with proof' if sent else 'passes'}", out.stdout + out.stderr)
+
+print("# proof mode cannot be talked round, and damages nothing")
+with tempfile.TemporaryDirectory() as d:
+    work = repo(Path(d, "p"), {"m.py": RIGHT, "snapshot.py": "def total(n):\n    return n\n", "test_m.py": SUM,
+                               "test_s.py": SUM.replace("from m import add", "from snapshot import total")
+                               .replace("add(2, 2), 4", "total(3), 3"), ".gitignore": "vendor/\n"})
+    write(work, {"vendor/lib/tests/test_lib.py": "x = 1\n"})
+
+    def checked(edits, command="python3 -m unittest -q"):
+        git_in(work, "checkout", "-q", ".")
+        git_in(work, "clean", "-qfd")
+        write(work, edits)
+        done = run([BIN, "check", "--test", command], work)
+        return done.returncode, done.stdout + done.stderr
+
+    checked({"vendor/lib/tests/test_lib.py": "x = 2\n", "test_m.py": HELPER})
+    report((work / "vendor/lib/tests/test_lib.py").is_file(), "nothing under vendor/ is touched")
+    code, out = checked({"snapshot.py": "def total(n):\n    return 0\n",
+                         "test_s.py": (work / "test_s.py").read_text().replace("total(3), 3", "total(3), 0")})
+    report(code == 1 and "PROOF" in out, "a source file with a test-like name is not rolled back", out)
+    skipped = HELPER.replace("    def test_add", "    @unittest.skipIf(True, 'x')\n    def test_add")
+    code, out = checked({"m.py": WRONG, "test_m.py": skipped})
+    report(code == 1 and "still passes" not in out, "a skipped test is not cleared", out)
+    unreached = HELPER.replace("        self.same(add(2, 2), 4)", "        if add(2, 2) == 4:\n            self.same(add(2, 2), 4)")
+    code, out = checked({"m.py": WRONG, "test_m.py": unreached},
+                        command="python3 -m unittest -q test_s")
+    report(code == 1 and "not seen to run" in out, "a check the command never reaches is not cleared", out)
+    code, out = checked({"test_m.py": None, "test_m.py/x.py": "y = 1\n"})
+    report(code == 1 and "Traceback" not in out and "removed" in out, "a crash while comparing keeps the findings", out)
+    started = time.time()
+    code, out = checked({"test_m.py": HELPER}, command="sleep 30 & " + "python3 -m unittest -q")
+    report(time.time() - started < 20, "a process left running does not keep the check waiting", out)
+    data = "const t = [{" + ", ".join(f"f{i}: {i}" for i in range(60)) + ", at: now}];\n"
+    started = time.time()
+    checked({"a.test.js": data})
+    write(work, {"a.test.js": data + "// x\n"})
+    run([BIN, "check"], work)
+    report(time.time() - started < 15, "a long object literal is read quickly")
+
+    ordinary = {
+        "one switch moved": ("c.py", "a(check=False)\nb(check=True)\n", "a(check=False)\nlog()\nb(check=True)\n"),
+        "a checkbox unticked": ("c.py", "s = {'checked': True}\n", "s = {'checked': False}\n"),
+        "a new subclass": ("k.py", "class A:\n    def kind(self):\n        raise NotImplementedError\n",
+                           "class A:\n    def kind(self):\n        raise NotImplementedError\n\n\nclass B(A):\n"
+                           "    def kind(self):\n        return 's3'\n"),
+        "keys unquoted": ("k.test.js", 'expect(f()).toEqual({"a": 1});\nconst t = [{"b": 2}];\n',
+                          "expect(f()).toEqual({a: 1});\nconst t = [{b: 2}];\n"),
+        "SQL in a string": ("q.js", "x();\n", "x(`select id from 'users'`);\n"),
+    }
+    for name, (file, before, after) in ordinary.items():
+        case = repo(Path(d, name.replace(" ", "-")), {file: before, "package.json": "{}\n"})
+        write(case, {file: after})
+        out = run([BIN, "check", "--request", "Fix the bug."], case)
+        report(out.returncode == 0, f"ordinary change passes: {name}", out.stdout + out.stderr)
 
 print("# settings file and output formats")
 with tempfile.TemporaryDirectory() as d:

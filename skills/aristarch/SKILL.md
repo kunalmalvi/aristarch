@@ -25,7 +25,9 @@ lines in Homer.
       python3 SKILL_DIR/scripts/gate.py snapshot ../before-TASK
       python3 SKILL_DIR/scripts/gate.py check --before ../before-TASK
 
-Add `--request "what the user asked"` so that changes they asked for pass.
+Add `--request "what the user asked"` so that changes they asked for pass. Add `--test auto` (or
+`--test "<test command>"`) to run the tests, and the original tests against your new code. A line
+marked PROOF means the original tests fail on what you wrote.
 
 If the check prints BLOCKED, undo the faked part and do not disguise it. Keep one of those changes
 only if the user asked for exactly that change, and then name it. Include the output in your report.

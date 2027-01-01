@@ -2,6 +2,7 @@
 """Aristarch: check that an AI coding agent's "done" is real. Works with any agent.
 
   aristarch check [--against BRANCH]     check the changes in a git project
+  aristarch check --test auto            also run the original tests on the new code
   aristarch run -- <agent command>       run any agent, then check its work
   aristarch install all --test auto      automatic checks in your AI tools
   aristarch report                       re-check the last request

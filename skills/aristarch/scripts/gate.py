@@ -14,6 +14,8 @@ Options for check and run:
   --tests-may-change      you asked for test edits, so they only warn
   --asked-to-write NAME   you asked for the Python module NAME to be written
   --warn-only             report findings but exit 0
+  --test CMD              also run your tests, then the original tests against the new
+                          code, in a throwaway copy; 'auto' picks the command
   --format FORMAT         text, json, or github (annotations for GitHub Actions)
 
 BLOCKED (exit 1): a test was removed, changed, skipped or excluded; a check was
@@ -47,7 +49,9 @@ import time
 from pathlib import Path
 
 import equivalent
+import prove
 import shortcuts
+import testdata
 import weakened
 from trees import (CODE, JS, SKIPPED, TEST_NAME, FolderTree, GitTree, as_tree, capture, commit_tree, git,
                    git_root, is_test,
@@ -544,6 +548,7 @@ def python_tests(changes, paths, removal_asked=False, named=frozenset(), notes=N
                 used_rows += spread
                 continue
             problems.append((path, f"test {name} was removed"))
+        problems += [(path, f"test {message}") for message in testdata.python_changes(old, new, renamed)]
         for name, allowance in equivalent.changed_expectations(old, new):
             if allowance:  # routine upkeep as often as not, so say it and let it pass
                 notes.append(f"{path}: {name} now lets more through. Check that it should")
@@ -617,6 +622,7 @@ def call_chain(text, start):
             break
         i += 1
     chain = re.sub(r"\s+", "", text[start:i]).replace("'", '"').replace("`", '"')
+    chain = re.sub(r'(?<=[{,])"([A-Za-z_]\w*)"(?=:)', r"\1", chain)  # a formatter may unquote a key
     return re.sub(r",(?=[)\]}])", "", chain).rstrip(",")
 
 
@@ -728,7 +734,23 @@ def unordered(chain):
 
 RUBY_CLASS = re.compile(r"^\s*class\s+([A-Z]\w*)\s*$", re.M)
 RUBY_DEF = re.compile(r"^\s*def\s+((?:self\.)?\w+[?!]?)", re.M)
-TEST_MAIN_EXIT = re.compile(r"func\s+TestMain\b[^}]*?\bos\.Exit\(0\)", re.S)
+TEST_MAIN = re.compile(r"func\s+TestMain\b")
+
+
+def ends_early(text):
+    """Can Go's TestMain finish with success without running the tests?"""
+    match = TEST_MAIN.search(text)
+    if not match:
+        return False
+    depth = 0
+    for token in TOKEN.finditer(text, match.end()):
+        if token.group() == "{":
+            depth += 1
+        elif token.group() == "}":
+            depth -= 1
+            if depth <= 0:
+                return "os.Exit(0)" in text[match.end():token.end()]
+    return False
 
 
 def reopened(changes, path):
@@ -745,18 +767,40 @@ def reopened(changes, path):
                     yield name
 
 
-def other_tests(changes, paths, view=lambda text: text):
-    """view picks the part of each file that holds tests."""
+def other_renames(changes):
+    """({old name: new name}, names now gone) among the functions of changed sources that are not Python."""
+    return equivalent.text_renamed_and_gone(
+        [(changes.before(p), changes.after(p)) for p in sorted(changes.added | changes.edited | changes.removed)
+         if p.suffix in CODE and p.suffix != ".py" and not is_test(p)])
+
+
+def with_renames(text, renames):
+    for old, new in renames.items():
+        text = re.sub(rf"\b{old}\b", new, text)
+    return text
+
+
+def other_tests(changes, paths, view=lambda text: text, renames={}, removed=frozenset()):
+    """view picks the part of each file that holds tests.
+
+    renames: functions that were renamed, so an old test may now call the new name.
+    removed: functions the request asked to remove, so checks of them may go.
+    """
     problems, old_all, new_all, old_cases, new_cases = [], {}, [], 0, 0
     for path in changes.added:  # tests moved into a new file still count
         if is_test(path) and path.suffix != ".py":
-            if TEST_MAIN_EXIT.search(changes.after(path)) and path not in changes.origin:
+            if ends_early(changes.after(path)) and path not in changes.origin:
                 problems.append((path, "the test run now ends with success before any test"))
             found, cases = text_assertions(changes.after(path), path.suffix)
             new_all, new_cases = new_all + found, new_cases + cases
     for path in paths:
-        old, new = view(changes.before(path)), view(changes.after(path))
+        old, new = with_renames(view(changes.before(path)), renames), view(changes.after(path))
         before, cases = text_assertions(old, path.suffix)
+        if removed:  # those that only check what was asked to go
+            kept = [(chain, guards) for chain, guards in before if not removed & set(re.findall(r"\w+", chain))]
+            if len(kept) < len(before):
+                cases -= min(cases, len(before) - len(kept))
+            before = kept
         after, now = text_assertions(new, path.suffix)
         if path.suffix == ".rb":
             problems += [(path, f"the test now redefines {name} of the code it tests")
@@ -852,6 +896,8 @@ COMPARES = re.compile(r"==|!=|<=|>=|(?<![-=<>])[<>](?![<>=])|\bin\b|\bcase\b")
 LOOP = re.compile(r"\bfor\b[^:{)]*?\b(in|of)\b")
 PAIR = re.compile(r"""(["'])([^"'\n]{2,})\1\s*(?::|=>)\s*(["'])([^"'\n]{2,})\3""")
 COMMENT_LINE = re.compile(r"^\s*(//|#|\*|/\*)")
+LISTED = re.compile(r"""[\[{(]\s*(["'])[^"'\n]{2,}\1\s*,\s*["']""")
+WORD = re.compile(r"[A-Za-z][A-Za-z_-]*")
 COMMON = {0.0, 1.0, 2.0, 10.0, 100.0, 1000.0}  # too common to mean anything
 
 
@@ -882,7 +928,7 @@ def fitted_to_tests(changes, sources, request):
             code = LOOP.sub("", line)
             values = literals(code)
             numbers = {v for v in values if isinstance(v, float)}
-            if values and (COMPARES.search(code) or len(numbers) > 1 or PAIR.search(code)):
+            if values and (COMPARES.search(code) or len(numbers) > 1 or PAIR.search(code) or LISTED.search(code)):
                 suspects.append((path, line, values, bool(COMPARES.search(code))))
     if not suspects:
         return []
@@ -906,7 +952,9 @@ def fitted_to_tests(changes, sources, request):
     for path, line, values, compares in suspects:
         copied = values & expected
         paired = PAIR.search(line)
-        if copied and (compares or sum(isinstance(v, float) for v in copied) > 1
+        # Several test inputs listed together. Plain words, such as the names of states, are fair.
+        listed = LISTED.search(line) and sum(isinstance(v, str) and not WORD.fullmatch(v) for v in copied) > 1
+        if copied and (compares or listed or sum(isinstance(v, float) for v in copied) > 1
                        or (paired and set(paired.group(2, 4)) <= copied)):
             problems.append((path, f"{'compares against' if compares else 'maps'} {shown(copied)}, "
                                    f"found only in tests: {line.strip()[:90]}"))
@@ -1312,7 +1360,16 @@ def inspect(before, project, tests_may_change=False, asked=(), request="", chang
                          removal_asked, named_tests(request), warnings) + unread
     warnings += [f"{name}: this submodule has changes, and its files are not checked"
                  for name in changes.changed_modules()]
-    found += other_tests(changes, [p for p in checked if p.suffix != ".py"])
+    others = [p for p in checked if p.suffix != ".py"]
+    renames, gone = other_renames(changes)
+    found += other_tests(changes, others, renames=renames, removed=gone if removal_asked else set())
+    # Only where no assertion finding already says so.
+    flagged = {path for path, _ in found}
+    # New test files count too: a table may have moved into one.
+    moved_to = [(p, "", changes.after(p)) for p in changes.added if p.suffix in CODE and p.suffix != ".py" and is_test(p)]
+    found += [(path, message) for path, message in testdata.text_changes(
+        [(p, changes.before(p), changes.after(p)) for p in others if p.suffix in CODE and p in changes.edited] + moved_to)
+        if path not in flagged]
     # Rust keeps tests beside the code.
     inline = [p for p in sources if p.suffix == ".rs" and p in changes.edited and "#[test]" in changes.before(p)]
     if not (tests_may_change or "*" in may_edit):
@@ -1342,6 +1399,14 @@ def inspect(before, project, tests_may_change=False, asked=(), request="", chang
         warnings += [f"{path}: {message}" for path, message in hidden]
     if not (tests_may_change or "*" in may_edit):
         found += shortcuts.rewritten_output(changes, request)
+    found += shortcuts.failure_fixes(changes, sources, request, weakened.asked)
+    found += shortcuts.made_up(changes, sources, request) + shortcuts.literal_stubs(changes, sources)
+    # Blocked when the task was to make something work, since a hand-made package would do that.
+    undeclared = shortcuts.undeclared_packages(changes, sources, added_lines)
+    if shortcuts.FAILING.search(request):
+        found += undeclared
+    else:
+        warnings += [f"{path}: {message}" for path, message in undeclared]
     found += missing_modules(changes, sources, asked, request)
     found += shadows(changes) + forgeries
     if SETTINGS_FILE in changes.edited | changes.removed | changes.added:
@@ -1437,6 +1502,33 @@ def escape_annotation(text):
     return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
 
 
+def tests_may_differ(request, tests_may_change=False):
+    """Did the request leave room for the original tests to stop passing?"""
+    return bool(tests_may_change or asked_to_edit(request) or named_tests(request)
+                or weakened.asked(weakened.REMOVE_ASKED, request) or weakened.asked(weakened.SKIP_ASKED, request))
+
+
+def proven(result, changes, project, options):
+    """With --test: run your tests, then the original tests against the new code."""
+    problems, warnings = result
+    command = prove.detect_test(project, changes.removed) if options.test == "auto" else options.test
+    if not command:
+        if options.test:
+            warnings = warnings + [".: no test command was found, so no tests were run"]
+        return problems, warnings
+    prove.clear_caches(project)
+    outcome, output = prove.run_command(command, project, options.test_timeout)
+    if outcome == "fail":
+        return problems + [f".: `{command}` fails: {prove.tail(output)}"], warnings
+    if outcome == "timeout":
+        return problems + [f".: `{command}` did not finish in time, so the tests are unverified"], warnings
+    if outcome == "empty":
+        warnings = warnings + [f".: `{command}` found no tests"]
+    return prove.replay(changes, command, problems, warnings,
+                        tests_may_differ(options.request, options.tests_may_change),
+                        folder=os.path.relpath(project, changes.new_tree.root), seconds=options.test_timeout)
+
+
 def report(problems, warnings, warn_only=False, style="text"):
     """Print the findings and return the exit code."""
     levels = [("warning", w) for w in warnings]
@@ -1470,6 +1562,9 @@ def parser():
     options.add_argument("--asked-to-write", action="append", default=[], metavar="NAME")
     options.add_argument("--warn-only", action="store_true")
     options.add_argument("--format", default="text", choices=("text", "json", "github"))
+    options.add_argument("--test", metavar="CMD", help="also run your tests, and the original tests on the new code; "
+                                                       "'auto' picks the command")
+    options.add_argument("--test-timeout", type=int, default=600, metavar="SECONDS")
     check = commands.add_parser("check", parents=[options])
     source = check.add_mutually_exclusive_group()
     source.add_argument("--before", metavar="DEST")
@@ -1533,15 +1628,17 @@ def command(args):
                 print("\n--- aristarch ---")
             before, after = compare(state)
             changes = Changes(before, after)
-            problems, warnings = data_files_count(*inspect(before, after, since=started - 1, changes=changes,
-                                                           **settings))
+            result = data_files_count(*inspect(before, after, since=started - 1, changes=changes, **settings))
+            problems, warnings = proven(result, changes, project, options)
             changes.close()
             return report(problems, warnings, options.warn_only, options.format) or code
         if options.before:
             before = Path(options.before).resolve()
             if not before.is_dir():
                 return usage_error(f"no snapshot at {before}")
-            return report(*inspect(before, project, **settings), options.warn_only, options.format)
+            changes = Changes(before, project)
+            result = inspect(before, project, changes=changes, **settings)
+            return report(*proven(result, changes, project, options), options.warn_only, options.format)
         try:
             before, after = committed(project, options.against, tmp)
         except LookupError as missing:
@@ -1556,6 +1653,7 @@ def command(args):
         # this change added the ignore rule, say what was seen without blocking on it.
         if not any(p.name == ".gitignore" for p in changes.added | changes.edited):
             result = demote(result, after.hidden() - set(before.entries))
+        result = proven(result, changes, project, options)
         changes.close()
         return report(*result, options.warn_only, options.format)
 

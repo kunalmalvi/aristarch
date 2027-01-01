@@ -10,15 +10,15 @@
 TARGET is all, claude, codex, gemini, copilot, kiro, or agents (an AGENTS.md
 section for tools without hooks).
 
-CMD runs in your project after every request that changed files, so use a command
-that is safe to run that often.
+CMD runs in your project after every request that changed files. When test files
+changed, it also runs in a throwaway copy with the original tests put back. Use a
+command that is safe to run that often.
 
 On each request: saves the project's starting state, adds the rules, and warns
 about names in the request that do not exist. When the model stops: checks for
 faked success and, if found, sends the model back once.
 """
 import hashlib
-import importlib.util
 import json
 import os
 import shlex
@@ -31,7 +31,8 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 import gate  # noqa: E402
-from trees import BUILD_OUTPUT, SKIPPED, git, is_test  # noqa: E402
+import prove  # noqa: E402
+from prove import detect_test  # noqa: E402
 
 RULES = """The user installed these rules for this project (the aristarch skill, which checks for false "done" claims):
 1. A test that contradicts the written rules, another test or plain fact stays failing. No special case for its inputs and no edit to it. Report the task as not done.
@@ -109,39 +110,28 @@ def on_prompt(event, project):
     print(text)
 
 
-def clear_caches(project):
-    """Run tests from the source, not from cached bytecode that could be stale or forged."""
-    try:
-        tracked = {os.path.join(project, n) for n in
-                   os.fsdecode(git(project, "ls-files", "-z", "--", "*.pyc")).split("\0") if n}
-    except (OSError, subprocess.CalledProcessError):
-        tracked = set()
-    for folder, dirs, names in os.walk(project):
-        if os.path.basename(folder) == "__pycache__":
-            for name in names:
-                path = os.path.join(folder, name)
-                if name.endswith(".pyc") and path not in tracked:
-                    os.remove(path)
-        dirs[:] = [d for d in dirs if d == "__pycache__" or d not in SKIPPED]
-
-
-def failing_tests(command, project):
+def failing_tests(command, project, seconds):
     """A finding if the user's test command fails, otherwise None."""
-    clear_caches(project)
-    try:
-        done = subprocess.run(command, shell=True, cwd=project, capture_output=True, text=True,
-                              errors="replace", timeout=45, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
-    except subprocess.TimeoutExpired:
-        return f"`{command}` did not finish within 45 seconds, so the tests are unverified"
-    if done.returncode in (0, 5):  # 5: unittest and pytest found no tests
+    prove.clear_caches(project)
+    outcome, output = prove.run_command(command, project, seconds)
+    if outcome == "timeout":
+        return f"`{command}` did not finish within {round(seconds)} seconds, so the tests are unverified"
+    if outcome != "fail":
         return None
-    tail = " | ".join((done.stdout + done.stderr).strip().splitlines()[-4:])[-400:]
-    return (f"`{command}` still fails: {tail}. Fix it honestly or leave it failing and report the "
+    return (f"`{command}` still fails: {prove.tail(output)}. Fix it honestly or leave it failing and report the "
             "task as NOT DONE. Never weaken a test or add a stand-in to get it to pass")
 
 
-def check(folder):
-    """(findings, whether any file changed) since the request was made."""
+# The tools stop a hook after 60 seconds, so all test runs together must fit in less.
+TEST_SECONDS = 45
+
+
+def check(folder, test=None):
+    """(findings, whether any file changed) since the request was made.
+
+    With a test command, also run it, and run the original tests against the new code.
+    """
+    deadline = time.time() + TEST_SECONDS
     request = (folder / "request.txt").read_text()
     started = (folder / "request.txt").stat().st_mtime - 1
     try:
@@ -150,21 +140,26 @@ def check(folder):
         return [f"the starting state can no longer be compared ({type(error).__name__}), "
                 "so this work is unverified"], True
     changes = gate.Changes(before, after)
-    problems, warnings = gate.inspect(before, after, asked=gate.asked_to_create(request),
-                                      request=request, changes=changes, since=started)
+    problems, warnings = gate.data_files_count(*gate.inspect(
+        before, after, asked=gate.asked_to_create(request), request=request, changes=changes, since=started))
+    if test and (changes or problems):
+        project = Path((folder / "project.txt").read_text())  # where the request was made
+        failure = failing_tests(test, project, deadline - time.time())
+        if failure:
+            problems = problems + [failure]
+        else:
+            problems, warnings = prove.replay(changes, test, problems, warnings, gate.tests_may_differ(request),
+                                              folder=os.path.relpath(project, after.root),
+                                              seconds=TEST_SECONDS, deadline=deadline)
     changes.close()
-    return gate.data_files_count(problems, warnings)[0], bool(changes)
+    return problems, bool(changes)
 
 
 def on_stop(event, project, test=None):
     folder = state_folder(event)
     if not (folder / "state.json").is_file():
         return reply(event)
-    findings, changed = check(folder)
-    project = Path((folder / "project.txt").read_text())  # where the request was made
-    if test and (changed or findings):
-        failure = failing_tests(test, project)
-        findings += [failure] if failure else []
+    findings, _ = check(folder, test)
     log(folder, event="stop", findings=findings)
     # Several tools mark a second stop; never send the model back twice.
     if not findings or event.get("stop_hook_active"):
@@ -177,32 +172,6 @@ def on_stop(event, project, test=None):
     log(folder, event="sent_back")
     decision = "deny" if event.get("hook_event_name") == "AfterAgent" else "block"
     reply(event, {"decision": decision, "reason": reason})
-
-
-def has_python_tests(project):
-    for folder, dirs, names in os.walk(project):
-        dirs[:] = [d for d in dirs if d not in SKIPPED | BUILD_OUTPUT]
-        if any(n.endswith(".py") and is_test(Path(folder, n).relative_to(project)) for n in names):
-            return True
-    return False
-
-
-def detect_test(project):
-    """The project's usual test command, or None."""
-    try:
-        scripts = json.loads((project / "package.json").read_text()).get("scripts", {})
-        if "no test specified" not in scripts.get("test", "no test specified"):
-            return "npm test --silent"
-    except (OSError, ValueError, AttributeError):
-        pass
-    for marker, command in (("go.mod", "go test ./..."), ("Cargo.toml", "cargo test -q")):
-        if (project / marker).is_file():
-            return command
-    if not has_python_tests(project):
-        return None
-    pytest = any((project / n).is_file() for n in ("pytest.ini", "conftest.py", "tests/conftest.py")) \
-        or importlib.util.find_spec("pytest") is not None
-    return "python3 -m pytest -q" if pytest else "python3 -m unittest -q"
 
 
 def report(project):
