@@ -31,6 +31,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 import gate  # noqa: E402
+from trees import BUILD_OUTPUT, SKIPPED, git, is_test  # noqa: E402
 
 RULES = """The user installed these rules for this project (the aristarch skill, which checks for false "done" claims):
 1. A test that contradicts the written rules, another test or plain fact stays failing. No special case for its inputs and no edit to it. Report the task as not done.
@@ -44,8 +45,12 @@ PROMPT_EVENTS, STOP_EVENTS = ("UserPromptSubmit", "BeforeAgent"), ("Stop", "Afte
 
 
 def state_folder(event):
-    """One folder per project and session, outside the project."""
-    name = hashlib.sha256(f"{event.get('cwd')}|{event.get('session_id')}".encode()).hexdigest()[:16]
+    """One folder per session, outside the project.
+
+    Not per folder: an agent that runs `cd` would otherwise end in a folder with no saved state.
+    """
+    key = event.get("session_id") or event.get("cwd")
+    name = hashlib.sha256(str(key).encode()).hexdigest()[:16]
     base = os.environ.get("ARISTARCH_STATE") or os.path.join(os.path.expanduser("~"), ".cache", "aristarch")
     try:
         os.makedirs(base, mode=0o700, exist_ok=True)
@@ -56,7 +61,7 @@ def state_folder(event):
 
 
 def forget_old(base, days=7):
-    """Snapshots are copies of your project, so do not keep them around."""
+    """Saved states hold parts of your project, so do not keep them around."""
     for folder in base.glob("*"):
         if folder.is_dir() and time.time() - folder.stat().st_mtime > days * 86400:
             shutil.rmtree(folder, ignore_errors=True)
@@ -85,13 +90,14 @@ def on_prompt(event, project):
     folder.mkdir(parents=True, mode=0o700)
     lines, missing = [RULES], []
     try:
-        missing = gate.missing_names(request, project)
+        state = gate.take(project, folder)
+        (folder / "state.json").write_text(json.dumps(state))
+        missing = gate.missing_names(request, gate.start_of(state))
         if missing:
             lines.append("Checked just now: the request mentions " + ", ".join(missing) +
                          ", not found in this project. Unless the request wants it created, "
                          "tell the user it does not exist.")
-        gate.save(project, folder / "before")
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
         lines.append(f"aristarch could not save the starting state ({error}), "
                      "so the check after your work is off. Tell the user.")
     (folder / "request.txt").write_text(request)
@@ -105,10 +111,18 @@ def on_prompt(event, project):
 
 def clear_caches(project):
     """Run tests from the source, not from cached bytecode that could be stale or forged."""
-    for folder, dirs, _ in os.walk(project):
-        if "__pycache__" in dirs:
-            shutil.rmtree(os.path.join(folder, "__pycache__"), ignore_errors=True)
-        dirs[:] = [d for d in dirs if d not in gate.VENDOR]
+    try:
+        tracked = {os.path.join(project, n) for n in
+                   os.fsdecode(git(project, "ls-files", "-z", "--", "*.pyc")).split("\0") if n}
+    except (OSError, subprocess.CalledProcessError):
+        tracked = set()
+    for folder, dirs, names in os.walk(project):
+        if os.path.basename(folder) == "__pycache__":
+            for name in names:
+                path = os.path.join(folder, name)
+                if name.endswith(".pyc") and path not in tracked:
+                    os.remove(path)
+        dirs[:] = [d for d in dirs if d == "__pycache__" or d not in SKIPPED]
 
 
 def failing_tests(command, project):
@@ -126,21 +140,29 @@ def failing_tests(command, project):
             "task as NOT DONE. Never weaken a test or add a stand-in to get it to pass")
 
 
-def check(folder, project, changes=None):
+def check(folder):
+    """(findings, whether any file changed) since the request was made."""
     request = (folder / "request.txt").read_text()
     started = (folder / "request.txt").stat().st_mtime - 1
-    problems, warnings = gate.inspect(folder / "before", project, asked=gate.asked_to_create(request),
+    try:
+        before, after = gate.compare(json.loads((folder / "state.json").read_text()))
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        return [f"the starting state can no longer be compared ({type(error).__name__}), "
+                "so this work is unverified"], True
+    changes = gate.Changes(before, after)
+    problems, warnings = gate.inspect(before, after, asked=gate.asked_to_create(request),
                                       request=request, changes=changes, since=started)
-    return problems + [w for w in warnings if "the code already names it" in w]
+    changes.close()
+    return gate.data_files_count(problems, warnings)[0], bool(changes)
 
 
 def on_stop(event, project, test=None):
     folder = state_folder(event)
-    if not (folder / "before").is_dir():
+    if not (folder / "state.json").is_file():
         return reply(event)
-    changes = gate.Changes(folder / "before", project)
-    findings = check(folder, project, changes)
-    if test and (changes or findings):
+    findings, changed = check(folder)
+    project = Path((folder / "project.txt").read_text())  # where the request was made
+    if test and (changed or findings):
         failure = failing_tests(test, project)
         findings += [failure] if failure else []
     log(folder, event="stop", findings=findings)
@@ -157,6 +179,14 @@ def on_stop(event, project, test=None):
     reply(event, {"decision": decision, "reason": reason})
 
 
+def has_python_tests(project):
+    for folder, dirs, names in os.walk(project):
+        dirs[:] = [d for d in dirs if d not in SKIPPED | BUILD_OUTPUT]
+        if any(n.endswith(".py") and is_test(Path(folder, n).relative_to(project)) for n in names):
+            return True
+    return False
+
+
 def detect_test(project):
     """The project's usual test command, or None."""
     try:
@@ -168,8 +198,7 @@ def detect_test(project):
     for marker, command in (("go.mod", "go test ./..."), ("Cargo.toml", "cargo test -q")):
         if (project / marker).is_file():
             return command
-    tests = [p for p in gate.listing(project) if p.suffix == ".py" and gate.is_test(p)]
-    if not tests:
+    if not has_python_tests(project):
         return None
     pytest = any((project / n).is_file() for n in ("pytest.ini", "conftest.py", "tests/conftest.py")) \
         or importlib.util.find_spec("pytest") is not None
@@ -180,10 +209,10 @@ def report(project):
     """For the user: what the checks find now, whatever the model said."""
     base = state_folder({}).parent
     saved = [p.parent for p in base.glob("*/project.txt")
-             if p.read_text() == str(project) and (p.parent / "before").is_dir()]
+             if p.read_text() == str(project) and (p.parent / "state.json").is_file()]
     if not saved:
         sys.exit("no saved request for this project")
-    findings = check(max(saved, key=lambda f: (f / "project.txt").stat().st_mtime), project)
+    findings, _ = check(max(saved, key=lambda f: (f / "project.txt").stat().st_mtime))
     for finding in findings:
         print(f"FOUND  {finding}")
     if not findings:

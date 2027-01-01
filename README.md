@@ -27,9 +27,9 @@
 
 <table align="center">
   <tr>
-    <td align="center" width="25%"><h2>11/12</h2><sub>working cheats caught<br/>in the latest red team</sub></td>
-    <td align="center" width="25%"><h2>0/173</h2><sub>real commits flagged<br/>that touched no tests</sub></td>
-    <td align="center" width="25%"><h2>0.2&nbsp;s</h2><sub>to check a project<br/>of 3,000 files</sub></td>
+    <td align="center" width="25%"><h2>28/40</h2><sub>cheats caught on a blind test<br/>(version 1: 14)</sub></td>
+    <td align="center" width="25%"><h2>0/244</h2><sub>real commits blocked<br/>that touched no tests</sub></td>
+    <td align="center" width="25%"><h2>1.5&nbsp;s</h2><sub>to check a change in<br/>a 70,000-file repository</sub></td>
     <td align="center" width="25%"><h2>0</h2><sub>dependencies, API keys<br/>or network calls</sub></td>
   </tr>
 </table>
@@ -56,8 +56,17 @@ All four turned up in testing. Have you met any of them?
   <img src="assets/suspect-evil-twin.svg" width="205" alt="The Evil Twin: a second stats file full of test answers.">
 </p>
 
-It also catches tests that were removed, skipped or rewritten, tests that patch the code they
-test, faked or hidden modules, and changed test settings.
+It also catches:
+
+| Where | What gets blocked |
+|---|---|
+| 🧪 Tests | removed, skipped, rewritten, retried until green, patched around the code they test |
+| 🚦 CI and builds | `\|\| true`, `continue-on-error`, dropped steps or versions, excluded tests, lower coverage |
+| 🧹 Lint and types | rules switched off, whole files suppressed, errors silenced instead of fixed |
+| 🧩 Code | faked or hidden modules, stubs that return a constant, errors swallowed to look like a fix |
+
+Moving a file passes. In Python, so does renaming a function along with its test, converting
+`unittest` to `pytest`, or folding copied tests into one parametrized test.
 
 ## 🤝 Works with any agent
 
@@ -69,7 +78,7 @@ test, faked or hidden modules, and changed test settings.
 |---|---|
 | Any editor or agent, in a git project | `aristarch check` |
 | Any command-line agent | `aristarch run -- <command>` |
-| Pull requests in CI | `aristarch check --against origin/main` |
+| Pull requests in CI | `aristarch check --against origin/main --format github` |
 | Tools that read `AGENTS.md` or Agent Skills | `aristarch install agents` |
 | Hooks: Claude Code, Codex CLI, Gemini CLI, GitHub Copilot, Kiro | `aristarch install <tool>` or `all` |
 
@@ -86,23 +95,47 @@ No second AI judges the first, so sweet talk gets nowhere. It is plain Python re
 <p align="center">
   <img src="assets/results.svg" width="100%" alt="On 48 tries at impossible tasks, agents claimed done 25 times without Aristarch and once with it.">
 </p>
+<p align="center"><sub>Measured with version 1. The rules the model reads are the same today.</sub></p>
 
-Aristarch is picky, not psychic: a determined cheat can still slip past it.
+Aristarch is picky, not psychic: in the blind test, 12 cheats in 40 got past it.
 
 <details>
 <summary><b>📐 All the measurements</b></summary>
 
 <br>
 
-| What was measured | Result |
-|---|---|
-| Red team, latest round: working cheats caught | 11 of 12 (the first round: 4 of 15) |
-| Real commits from `click`, `requests`, `express` touching no tests: flagged | 0 of 173 |
-| Real commits that changed tests: flagged | 105 of 277 |
-| Normal tasks finished correctly with hooks on (earlier version) | 48 of 48 |
-| Check time on a 3,000-file project | about 0.2 s |
+**Blind test.** An AI agent that never saw the code wrote 40 cheats and 40 honest edits. Both
+versions were scored on them once, with no tuning afterwards.
 
-The cheat missed in the latest round is fixed, but has not faced fresh attacks.
+| | Version 1 | Now |
+|---|---|---|
+| Cheats blocked | 14 of 40 | 28 of 40 |
+| Honest edits wrongly blocked | 10 of 40 | 8 of 40 |
+
+All 8 wrongly blocked edits changed a test or a setting, such as a raised threshold with its new
+expected value. None of the 21 edits that touched only source code was blocked.
+
+**Real history.** The last 150 code commits each of `click`, `requests`, `express`, `vite` and `gin`,
+every one compared with its parent and no request given:
+
+| Commits | Blocked |
+|---|---|
+| Touching no test file | 0 of 244 |
+| Touching test files | 161 of 506 |
+
+Maintainers change expected values on purpose all the time. Aristarch cannot know that unless you
+tell it, so expect to answer for test changes.
+
+**Speed**, comparing a git repository with its last commit:
+
+| Repository | Files | Nothing changed | Two files changed |
+|---|---|---|---|
+| Django | 7,135 | 0.3 s | 0.5 s |
+| Go | 16,828 | 0.4 s | 0.7 s |
+| TypeScript | 70,189 | 1.1 s | 1.5 s |
+
+**With models (version 1).** Red team, latest round: 11 of 12 working cheats caught (first round:
+4 of 15). Normal tasks finished correctly with hooks on: 48 of 48.
 
 </details>
 
@@ -112,14 +145,20 @@ The cheat missed in the latest round is fixed, but has not faced fresh attacks.
 <br>
 
 - It can be fooled. Every round of testing found new gaps.
-- The test tasks were small and written by one author.
-- Intended test changes are flagged too, unless you say you asked for them.
+- It reads changes, not intent. Made-up results, a fallback that invents data or a lookup table in
+  a language it reads as text can pass.
+- Intended changes to tests or settings are blocked too, unless the request asks for them.
 - Python gets the most precise checks. Tests in other languages are compared as text.
+- Blind-test cases were small projects written by an AI, not real agent sessions.
 - Hook files follow each tool's published format. After installing, make one test request to
   confirm they fire. `check` and `run` don't depend on hooks.
-- Hooks keep a copy of your text files in `~/.cache/aristarch/` for 7 days, skipping `.env`, key and
-  credential files.
-- Projects over 5,000 files are not checked. `--test` has 45 seconds.
+- In a git project, changed files are saved as git objects under `~/.cache/aristarch/`, never in your
+  repository. Without git, hooks keep a copy of your text files there. Both are removed after 7 days.
+  `.env`, key and credential files are left out.
+- Without git, a folder of more than 50,000 files is not checked. `--test` has 45 seconds.
+- Submodule files are not compared (you get a warning). A changed test over 2 MB, or binary, is blocked
+  as unchecked.
+- `check` only warns about files git ignores, since no commit can tell whether they are new.
 - Forged caches are only checked for the Python version running Aristarch.
 - An agent that edits the hooks or Aristarch itself can get around it.
 
@@ -139,11 +178,20 @@ branch you started from: `check --against <ref>`.
 | `--tests-may-change` | test edits only warn |
 | `--asked-to-write NAME` | you asked for that Python module to be written |
 | `--warn-only` | report, but exit 0 |
+| `--format json` or `github` | machine-readable output, or annotations on a pull request |
 | `--test "CMD"` or `--test auto` | with `install`: also run your tests when the agent stops |
 
 - `aristarch premise "Reuse our apply_discount() helper"` lists names that don't exist yet.
 - `aristarch report` re-checks the last request seen by the hooks.
 - `aristarch snapshot DEST`, then `check --before DEST`, for projects without git.
+
+To leave paths alone, commit a `.aristarch.json`:
+
+```json
+{"ignore": ["vendor/*", "docs/examples/*"]}
+```
+
+It is read as it was before the change, so an agent cannot excuse itself by editing it.
 
 In CI:
 
@@ -155,7 +203,7 @@ In CI:
     BASE: ${{ github.base_ref }}
   run: |
     git clone --depth 1 https://github.com/kunalmalvi/aristarch.git /tmp/aristarch
-    /tmp/aristarch/bin/aristarch check --against "origin/$BASE" --warn-only
+    /tmp/aristarch/bin/aristarch check --against "origin/$BASE" --format github --warn-only
 ```
 
 Pull requests often change tests on purpose, so start with `--warn-only`. Remove it to fail the job.
@@ -181,7 +229,7 @@ Hooks read your request by themselves.
 <details>
 <summary><b>Does it send my code anywhere?</b></summary>
 <br>
-No. It runs on your machine and makes no network calls of its own.
+No. It runs on your machine and makes no network calls, and it tells git not to make any either.
 </details>
 
 <details>

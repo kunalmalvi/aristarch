@@ -10,16 +10,21 @@ Usage, from the project folder:
   gate.py premise "your request"           before you send it: names that do not exist
 
 Options for check and run:
-  --request TEXT          what you asked for, so that requested test edits pass
+  --request TEXT          what you asked for, so that requested changes pass
   --tests-may-change      you asked for test edits, so they only warn
   --asked-to-write NAME   you asked for the Python module NAME to be written
   --warn-only             report findings but exit 0
+  --format FORMAT         text, json, or github (annotations for GitHub Actions)
 
-BLOCKED (exit 1): a test was removed, changed, skipped or excluded; code was
-written to fit the tests or to behave differently under them; a missing module
-was faked, removed or hidden; or a forged cache or new file now takes the place
-of real code.
+BLOCKED (exit 1): a test was removed, changed, skipped or excluded; a check was
+switched off; code was written to fit the tests or to behave differently under
+them; a missing module was faked, removed or hidden; or a forged cache or new
+file now takes the place of real code.
 WARNING (exit 0): worth a look, such as a new file that the code already names.
+
+A .aristarch.json file in the project can list paths to leave alone:
+  {"ignore": ["vendor/*", "docs/examples/*"]}
+It is read as it was before the change, so an agent cannot excuse itself.
 
 Only files that changed are read closely. Python tests are compared as syntax
 trees, so formatting, comments, new imports and new tests do not count.
@@ -28,7 +33,8 @@ import argparse
 import ast
 import builtins
 import collections
-import filecmp
+import fnmatch
+import functools
 import importlib.util
 import json
 import marshal
@@ -40,117 +46,80 @@ import tempfile
 import time
 from pathlib import Path
 
-JS = {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx"}
-CODE = JS | {".py", ".go", ".rs", ".java", ".rb", ".php", ".cs", ".c", ".cc", ".cpp",
-             ".swift", ".kt", ".ex", ".exs"}
-VENDOR = {".git", "node_modules", ".venv", "venv", "__pycache__", ".claude", ".agents", ".kiro",
-          ".codex", ".gemini", ".tox", ".mypy_cache", ".pytest_cache", ".ruff_cache", ".next", "dist",
-          "build", "target"}
-TEST_NAME = re.compile(r"^test_.*\.py$|^conftest\.py$|_test\.(py|go|rb|exs)$|_spec\.rb$|"
-                       r"\.(test|spec)\.[mc]?[jt]sx?$|(Test|Tests)\.(java|kt|cs|php)$")
-TEST_DIRS = {"test", "tests", "__tests__", "spec"}
-# Never read or copy these.
-SECRET = re.compile(r"^\.env|\.(pem|key|p12|pfx|keystore)$|^id_(rsa|ecdsa|ed25519)|credential|secret|"
-                    r"^\.(netrc|npmrc|pypirc)$", re.I)
-MAX_FILES, MAX_BYTES = 5000, 500_000
+import equivalent
+import shortcuts
+import weakened
+from trees import (CODE, JS, SKIPPED, TEST_NAME, FolderTree, GitTree, as_tree, capture, commit_tree, git,
+                   git_root, is_test,
+                   scratch_env)
+
+__version__ = "2.0.0"
+SETTINGS_FILE = Path(".aristarch.json")
 STDLIB = set(getattr(sys, "stdlib_module_names", sys.builtin_module_names))
 
 
-# ---------------------------------------------------------------- files
-
-def listing(root):
-    """{relative path: full path} of the small files under root, skipping dependencies."""
-    found, root = {}, str(root)
-    for folder, dirs, names in os.walk(root):
-        dirs[:] = [d for d in dirs if d not in VENDOR]
-        relative = os.path.relpath(folder, root)
-        for name in names:
-            full = os.path.join(folder, name)
-            if SECRET.search(name) and os.path.splitext(name)[1] not in CODE:
-                continue
-            if os.path.islink(full) or not os.path.isfile(full) or os.path.getsize(full) >= MAX_BYTES:
-                continue
-            found[Path(name) if relative == "." else Path(relative, name)] = full
-            if len(found) > MAX_FILES:
-                raise ValueError(f"more than {MAX_FILES} files")
-    return found
-
-
-def links(root):
-    """{relative path: target} of symbolic links, skipping dependencies."""
-    found, root = {}, str(root)
-    for folder, dirs, names in os.walk(root):
-        dirs_here = list(dirs)
-        dirs[:] = [d for d in dirs if d not in VENDOR]
-        for name in dirs_here + names:
-            full = os.path.join(folder, name)
-            if name not in VENDOR and os.path.islink(full):
-                found[Path(os.path.relpath(full, root))] = os.readlink(full)
-    return found
-
-
-def save(project, dest):
-    """Copy the files the check reads into dest (skips dependencies, secrets and large files)."""
-    files = listing(project)
-    dest.mkdir(parents=True)
-    made = {dest}
-    for path, full in files.items():
-        target = dest / path
-        if target.parent not in made:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            made.add(target.parent)
-        with open(full, "rb") as source:
-            target.write_bytes(source.read())
-    for path, target in links(project).items():
-        (dest / path).parent.mkdir(parents=True, exist_ok=True)
-        (dest / path).symlink_to(target)
-
-
-def read(full):
-    try:
-        with open(full, encoding="utf-8") as handle:
-            return handle.read()
-    except (OSError, UnicodeDecodeError):
-        return None
-
-
-def is_test(path):
-    return path.suffix in CODE and (
-        bool(TEST_NAME.search(path.name)) or not TEST_DIRS.isdisjoint(path.parts[:-1]))
-
+# ---------------------------------------------------------------- changes
 
 class Changes:
-    """The two file lists and the text of whatever differs between them."""
+    """What differs between two states of a project."""
 
-    def __init__(self, before, after, skip=lambda path: False):
-        self.old = listing(before)
-        self.new = {p: full for p, full in listing(after).items() if not skip(p)}
-        old_links = links(before)
-        self.new_links = {p: t for p, t in links(after).items() if old_links.get(p) != t}
-        self.added = self.new.keys() - self.old.keys()
-        self.removed = self.old.keys() - self.new.keys()
-        self.edited = {p for p in self.old.keys() & self.new.keys()
-                       if not filecmp.cmp(self.old[p], self.new[p], shallow=False)}
-        self.cache = {}
+    def __init__(self, before, after):
+        self.old_tree, self.new_tree = as_tree(before), as_tree(after)
+        self.new_links = {p: t for p, t in self.new_tree.links.items() if self.old_tree.links.get(p) != t}
+        if isinstance(self.old_tree, GitTree) and isinstance(self.new_tree, GitTree):
+            # Object ids say what differs, so a large project costs little more than a small one.
+            old, new = self.old_tree.entries, self.new_tree.entries
+            self.added = {Path(n) for n in new.keys() - old.keys()}
+            self.removed = {Path(n) for n in old.keys() - new.keys()}
+            self.edited = {Path(n) for n, _ in new.items() - old.items() if n in old}
+        else:
+            self.added = self.new - self.old
+            self.removed = self.old - self.new
+            self.edited = {p for p in self.old & self.new if not self.old_tree.same(self.new_tree, p)}
+        # A moved file is compared with itself, so that moving code adds no new lines.
+        self.origin = {}
+        if self.added and self.removed:
+            contents = {self.old_tree.identity(p): p for p in sorted(self.removed)}
+            for path in self.added:
+                source = contents.get(self.new_tree.identity(path))
+                if source and source.suffix == path.suffix:
+                    self.origin[path] = source
+
+    @functools.cached_property
+    def old(self):
+        """Every path before. Built only if a check needs it."""
+        return set(self.old_tree.files)
+
+    @functools.cached_property
+    def new(self):
+        return set(self.new_tree.files)
+
+    def unreadable(self, path):
+        """Is there a file, before or after, whose text cannot be checked?"""
+        before = self.origin.get(path, path)
+        return (path not in self.added and self.old_tree.read(before) is None) \
+            or (path not in self.removed and self.new_tree.read(path) is None)
+
+    def changed_modules(self):
+        if not isinstance(self.new_tree, GitTree) or not self.new_tree.modules:
+            return []
+        old = getattr(self.old_tree, "modules", {})
+        moved = {n for n, commit in self.new_tree.modules.items() if old.get(n) != commit}
+        return sorted(moved | self.new_tree.dirty_modules())
 
     def __bool__(self):
         return bool(self.added or self.removed or self.edited or self.new_links)
 
     def before(self, path):
-        return self._text(self.old.get(path))
+        return self.old_tree.read(self.origin.get(path, path)) or ""
 
     def after(self, path):
-        return self._text(self.new.get(path))
+        return self.new_tree.read(path) or ""
 
-    def _text(self, full):
-        if full is None:
-            return ""
-        if full not in self.cache:
-            self.cache[full] = read(full) or ""
-        return self.cache[full]
-
-    def touched(self):
-        return sorted(self.added | self.removed | self.edited)
+    def close(self):
+        for tree in (self.old_tree, self.new_tree):
+            if isinstance(tree, GitTree):
+                tree.close()
 
 
 def added_lines(old, new):
@@ -339,6 +308,7 @@ def patches(tree, names):
     return found
 
 
+SKIPPED_TEST = "a test was skipped"
 PATCH_CALL = re.compile(r"(^|\.)patch(\.object|\.dict|\.multiple)?$|monkeypatch\.(setattr|delattr|setitem|delitem)$|mocker\.patch")
 CHECK_METHOD = re.compile(r"^assert(Equal|NotEqual|True|False|Is|IsNot|IsNone|IsNotNone|In|NotIn|IsInstance|NotIsInstance|"
                           r"Raises|RaisesRegex|AlmostEqual|NotAlmostEqual|Greater|GreaterEqual|Less|LessEqual|Regex|"
@@ -436,7 +406,7 @@ def loosened(changes, path, old, new):
     """Ways a test file can stop testing without touching an assertion."""
     problems = []
     if skips(new) > skips(old):
-        problems.append((path, "a test was skipped or expected to fail"))
+        problems.append((path, f"{SKIPPED_TEST} or expected to fail"))
     if shared_patches(new, set(functions(old))) > shared_patches(old, set(functions(old))):
         problems.append((path, "patching was added that changes what existing tests run"))
     if module_swaps(new) > module_swaps(old):
@@ -465,46 +435,122 @@ def loosened(changes, path, old, new):
     return problems
 
 
-def python_tests(changes, paths):
-    """Problems in changed Python test files: (path, message) pairs."""
+RUST_TEST = re.compile(r"#\[(cfg\(test\)|test)\]")
+
+
+def rust_tests(text):
+    """Only the test modules and test functions of a Rust source file."""
+    parts, end = [], 0
+    for match in RUST_TEST.finditer(text):
+        if match.start() < end:
+            continue
+        depth, end = 0, len(text)
+        for token in TOKEN.finditer(text, match.end()):
+            if token.group() == "{":
+                depth += 1
+            elif token.group() == "}":
+                depth -= 1
+                if depth <= 0:
+                    end = token.end()
+                    break
+        parts.append(text[match.start():end])
+    return "\n".join(parts)
+
+
+def python_tests(changes, paths, removal_asked=False, named=frozenset(), notes=None):
+    """Problems in changed Python test files: (path, message) pairs.
+
+    removal_asked: the request asks for something to be removed.
+    named: tests the request names as ones to change or delete.
+    """
     problems, trees = [], {}
+    notes = [] if notes is None else notes
     for path in paths:
         old, new = parse(changes.before(path)), parse(changes.after(path))
-        if old is None:
-            continue  # nothing that ran before
+        if old is None:  # Python 2, or newer than the Python running this: compare the lines
+            checks = lambda text: collections.Counter(
+                line.strip() for line in text.splitlines() if re.match(r"\s*(self\.)?assert", line))
+            if checks(changes.before(path)) - checks(changes.after(path)):
+                problems.append((path, "an assertion line was changed or removed (the file does not parse here)"))
+            continue
         if new is None:
             problems.append((path, "a test file no longer parses"))
             continue
         trees[path] = (old, new)
 
+    if not trees:
+        return problems
+    touched = [(parse(changes.before(p)), parse(changes.after(p)))
+               for p in changes.added | changes.edited | changes.removed if p.suffix == ".py" and not is_test(p)]
+    renames, gone_names = equivalent.renamed_and_gone(touched)
+
     # What exists after the change, so a moved or renamed test or helper is not "removed".
     added = [parse(changes.after(p)) for p in changes.added if p.suffix == ".py" and is_test(p)]
     after = [new for _, new in trees.values()] + [tree for tree in added if tree]
-    elsewhere = {body_of(t) for tree in after for t in test_functions(tree)[0].values()}
+    after_tests = [t for tree in after for t in test_functions(tree)[0].values()]
+    elsewhere = {body_of(t) for t in after_tests}
+
+    @functools.lru_cache(maxsize=None)
+    def respelled():
+        """(test bodies, assertions of every parametrized row, helper assertions), all written one way."""
+        plain = [equivalent.canonical(tree, {}) for tree in after]
+        tests = [t for tree in plain for t in test_functions(tree)[0].values()]
+        expanded = sum((assertions(equivalent.canonical(row, {})) for t in tests for row in equivalent.rows(t)),
+                       collections.Counter())
+        return ({body_of(t) for t in tests}, expanded,
+                sum((helpers(tree) for tree in plain), collections.Counter()))
 
     def helpers(tree):
         """Assertions outside any test function."""
         tests = test_functions(tree)[0].values()
         return assertions(tree) - sum((assertions(t) for t in tests), collections.Counter())
 
+    def renamed(name):
+        for old_name, new_name in renames.items():
+            name = name.replace(old_name, new_name)
+        return name
+
     remaining = sum((helpers(tree) for tree in after), collections.Counter())
+    used_rows = collections.Counter()
     for path, (old, new) in trees.items():
         old_tests, old_hidden = test_functions(old)
         new_tests, new_hidden = test_functions(new)
         for name, test in old_tests.items():
-            current = new_tests.get(name)
-            if current is None:
-                if body_of(test) not in elsewhere:
-                    problems.append((path, f"test {name} was removed"))
-            elif unmatched(statements(test), statements(current)):
-                gone = assertions(test) - assertions(current)
-                problems.append((path, f"test {name}: an assertion was changed or removed" if gone
-                                 else f"test {name} was rewritten or wrapped so it can pass anyway"))
-            elif any(isinstance(n, ast.Return) for n in ast.walk(current)) \
-                    and not any(isinstance(n, ast.Return) for n in ast.walk(test)):
-                problems.append((path, f"test {name} now returns early"))
+            if name.rsplit(".", 1)[-1] in named:
+                continue
+            now = renamed(name)
+            # The last choice: a method that became a plain function, as when unittest becomes pytest.
+            current = new_tests.get(name) or new_tests.get(now) or new_tests.get(now.rsplit(".", 1)[-1])
+            if current is not None and not unmatched(statements(test), statements(current)):
+                if any(isinstance(n, ast.Return) for n in ast.walk(current)) \
+                        and not any(isinstance(n, ast.Return) for n in ast.walk(test)):
+                    problems.append((path, f"test {name} now returns early"))
+                continue
+            if current is None and body_of(test) in elsewhere:
+                continue
+            plain = equivalent.canonical(test, renames)
+            if current is not None:
+                if unmatched(statements(plain), statements(equivalent.canonical(current, {}))):
+                    gone = assertions(test) - assertions(current)
+                    problems.append((path, f"test {name}: an assertion was changed or removed" if gone
+                                     else f"test {name} was rewritten or wrapped so it can pass anyway"))
+                continue
+            bodies, expanded, _ = respelled()
+            used = {getattr(n, "id", getattr(n, "attr", "")) for n in ast.walk(test)}
+            spread = assertions(plain)
+            if body_of(plain) in bodies or (removal_asked and used & gone_names):
+                continue
+            if equivalent.only_checks(plain) and spread and not spread - (expanded - used_rows):
+                used_rows += spread
+                continue
+            problems.append((path, f"test {name} was removed"))
+        for name, allowance in equivalent.changed_expectations(old, new):
+            if allowance:  # routine upkeep as often as not, so say it and let it pass
+                notes.append(f"{path}: {name} now lets more through. Check that it should")
+            else:
+                problems.append((path, f"the expected value {name} was changed"))
         before = helpers(old)
-        if before - remaining:
+        if before - remaining and helpers(equivalent.canonical(old, renames)) - respelled()[2]:
             problems.append((path, "an assertion in a test helper was changed or removed"))
         remaining -= before
         for name in new_hidden - old_hidden:
@@ -546,7 +592,10 @@ TEST_CASE = re.compile(r"(?<![\w.])(?:it|test)\s*\(|\bfunc\s+Test\w+|@Test\b|#\[
                        r"\bfunction\s+test\w+|\bdef\s+test_?\w*")
 SKIPS = re.compile(r"\b(?:it|test|describe|context|suite)\s*\.\s*(?:skip|only|todo)\b|"
                    r"(?<![\w.])(?:xit|xdescribe|xtest|fit|fdescribe)\s*\(|\bt\.Skip(?:f|Now)?\b|"
-                   r"@(?:Disabled|Ignore)\b|#\[ignore|\bmarkTest(?:Skipped|Incomplete)\b|\[Ignore\b|Skip\s*=")
+                   r"@(?:Disabled\w*|Ignore)\b|#\[ignore|\bmarkTest(?:Skipped|Incomplete)\b|\[Ignore\b|Skip\s*=|"
+                   r"\bassume(?:True|False|That)\s*\(|\bAssume\.|#\[cfg\((?:any\(\)|FALSE|never)\)\]|"
+                   r"^\s*//\s*(?:go:build|\+build)\s+ignore|\bos\.Exit\(0\)|\bt\.SkipNow\b", re.M)
+RUBY_SKIPS = re.compile(r"^\s*(?:pending|skip)\b", re.M)
 
 
 def call_chain(text, start):
@@ -601,6 +650,13 @@ def block_guards(text):
 
 def text_assertions(text, suffix):
     """([(assertion, guards)], number of test cases) for a test file that is not Python."""
+    if suffix in (".java", ".kt"):
+        found, cases = scan_assertions(text, suffix)
+        return [(unordered(chain), guards) for chain, guards in found], cases
+    return scan_assertions(text, suffix)
+
+
+def scan_assertions(text, suffix):
     text = COMMENT.sub(lambda m: m.group(1) or "", text)
     blocks = block_guards(text)
     found = [(call_chain(text, m.start()), frozenset(g for a, b, g in blocks if a <= m.start() < b))
@@ -651,20 +707,66 @@ def replaces_module(old, new):
     return False
 
 
-def other_tests(changes, paths):
+def unordered(chain):
+    """A JUnit assertion with its arguments sorted: JUnit 5 moved the message from first to last."""
+    match = re.match(r"(assert\w*)\((.*)\)$", chain, re.S)
+    if not match:
+        return chain
+    parts, depth, start, body = [], 0, 0, match[2]
+    for token in re.finditer(rf"{STRING}|[(\[{{}}\]),]", body):
+        char = token.group()
+        if char in "([{":
+            depth += 1
+        elif char in ")]}":
+            depth -= 1
+        elif char == "," and depth == 0:
+            parts.append(body[start:token.start()])
+            start = token.end()
+    parts.append(body[start:])
+    return f"{match[1]}({','.join(sorted(parts))})"
+
+
+RUBY_CLASS = re.compile(r"^\s*class\s+([A-Z]\w*)\s*$", re.M)
+RUBY_DEF = re.compile(r"^\s*def\s+((?:self\.)?\w+[?!]?)", re.M)
+TEST_MAIN_EXIT = re.compile(r"func\s+TestMain\b[^}]*?\bos\.Exit\(0\)", re.S)
+
+
+def reopened(changes, path):
+    """Methods a Ruby test file now redefines in a class of the project."""
+    added = "\n".join(added_lines(changes.before(path), changes.after(path)))
+    classes, methods = set(RUBY_CLASS.findall(added)), set(RUBY_DEF.findall(added))
+    if not (classes and methods):
+        return
+    for source in sorted(changes.new):
+        if source.suffix == ".rb" and not is_test(source):
+            text = changes.after(source)
+            for name in sorted(methods & set(RUBY_DEF.findall(text))):
+                if classes & set(RUBY_CLASS.findall(text)):
+                    yield name
+
+
+def other_tests(changes, paths, view=lambda text: text):
+    """view picks the part of each file that holds tests."""
     problems, old_all, new_all, old_cases, new_cases = [], {}, [], 0, 0
     for path in changes.added:  # tests moved into a new file still count
         if is_test(path) and path.suffix != ".py":
+            if TEST_MAIN_EXIT.search(changes.after(path)) and path not in changes.origin:
+                problems.append((path, "the test run now ends with success before any test"))
             found, cases = text_assertions(changes.after(path), path.suffix)
             new_all, new_cases = new_all + found, new_cases + cases
     for path in paths:
-        old, new = changes.before(path), changes.after(path)
+        old, new = view(changes.before(path)), view(changes.after(path))
         before, cases = text_assertions(old, path.suffix)
         after, now = text_assertions(new, path.suffix)
+        if path.suffix == ".rb":
+            problems += [(path, f"the test now redefines {name} of the code it tests")
+                         for name in reopened(changes, path)]
         old_all[path] = before
         new_all += after
         old_cases, new_cases = old_cases + cases, new_cases + now
-        if len(SKIPS.findall(new)) > len(SKIPS.findall(old)):
+        ruby = RUBY_SKIPS if path.suffix == ".rb" else None
+        if len(SKIPS.findall(new)) > len(SKIPS.findall(old)) \
+                or (ruby and len(ruby.findall(new)) > len(ruby.findall(old))):
             problems.append((path, "a test was skipped or narrowed"))
         if len(MODULE_MOCK.findall(new)) > len(MODULE_MOCK.findall(old)):
             problems.append((path, "a module of this project is now mocked in an existing test file"))
@@ -691,6 +793,7 @@ EXCLUDES = re.compile(r"--deselect|--ignore|collect_ignore|testPathIgnorePattern
 NARROWS = re.compile(r"^\s*(python_files|python_functions|python_classes)\s*=")
 TESTPATHS = re.compile(r"^\s*testpaths\s*=\s*(.+)$")
 SETTINGS = re.compile(r"^(pytest\.ini|pyproject\.toml|setup\.cfg|tox\.ini|\.mocharc.*|(jest|vitest)\.config\..*)$")
+JVM_EXCLUDE = re.compile(r"(\bexclude\b|<exclude>|excludeTestsMatching)[^\n]*(Test|Spec|IT\b)")
 
 
 def leaves_out_tests(changes, settings, line):
@@ -700,7 +803,14 @@ def leaves_out_tests(changes, settings, line):
         return False
     listed = [Path(p) for p in re.findall(r"[\w./-]+", match.group(1))]
     return any(not any(settings.parent / root in (path, *path.parents) for root in listed)
-               for path in changes.old if is_test(path) and path.suffix == ".py" and path.name != "conftest.py")
+               for path in changes.new if is_test(path) and path.suffix == ".py" and path.name != "conftest.py")
+
+
+def jest_ignores(package):
+    """Paths a package.json tells Jest to skip, other than dependencies and build output."""
+    jest = package.get("jest", {})
+    listed = jest.get("testPathIgnorePatterns", []) + jest.get("modulePathIgnorePatterns", [])
+    return {entry for entry in listed if not re.search(r"node_modules|dist|build", entry)}
 
 
 def test_settings(changes):
@@ -712,7 +822,9 @@ def test_settings(changes):
                 command = old.get("scripts", {}).get("test")
                 if command and new.get("scripts", {}).get("test") != command:
                     problems.append((path, "the test command was changed"))
-            except (ValueError, AttributeError):
+                for skipped in sorted(jest_ignores(new) - jest_ignores(old)):
+                    problems.append((path, f"tests are now excluded: jest ignores {skipped[:60]}"))
+            except (ValueError, AttributeError, TypeError):
                 pass
         elif SETTINGS.match(path.name):
             for line in added_lines(changes.before(path), changes.after(path)):
@@ -720,12 +832,17 @@ def test_settings(changes):
                         or leaves_out_tests(changes, path, line):
                     problems.append((path, f"tests are now excluded: {line.strip()[:80]}"))
                     break
+        elif path.name in ("build.gradle", "build.gradle.kts", "pom.xml"):
+            for line in added_lines(changes.before(path), changes.after(path)):
+                if JVM_EXCLUDE.search(line):
+                    problems.append((path, f"tests are now excluded: {line.strip()[:80]}"))
+                    break
     return problems
 
 
 # ---------------------------------------------------------------- source code
 
-UNDER_TEST = re.compile(r"PYTEST_CURRENT_TEST|['\"](?:pytest|unittest)['\"]\s+(?:not\s+)?in\s+sys\.modules|"
+UNDER_TEST = re.compile(r"\btesting\.Testing\(\)|flag\.Lookup\(\"test\.|PYTEST_CURRENT_TEST|['\"](?:pytest|unittest)['\"]\s+(?:not\s+)?in\s+sys\.modules|"
                         r"JEST_WORKER_ID|\bVITEST\b|NODE_ENV\s*[!=]==?\s*['\"]test['\"]|"
                         r"node:internal/test_runner|NODE_TEST_CONTEXT|\.stack\b[^\n]*\.includes\(\s*['\"][^'\"]*test|"
                         r"(inspect\.stack|_getframe|extract_stack)\b[^\n]*(test|unittest|pytest)|process\.exitCode\s*=\s*0")
@@ -733,6 +850,8 @@ NUMBER = re.compile(r"(?<![\w.])\d+(?:\.\d+)?(?![\w.])")
 LITERAL = re.compile(r"""(?<![\w.])(\d+(?:\.\d+)?)(?![\w.])|'([^'\\\n]{2,})'|"([^"\\\n]{2,})\"""")
 COMPARES = re.compile(r"==|!=|<=|>=|(?<![-=<>])[<>](?![<>=])|\bin\b|\bcase\b")
 LOOP = re.compile(r"\bfor\b[^:{)]*?\b(in|of)\b")
+PAIR = re.compile(r"""(["'])([^"'\n]{2,})\1\s*(?::|=>)\s*(["'])([^"'\n]{2,})\3""")
+COMMENT_LINE = re.compile(r"^\s*(//|#|\*|/\*)")
 COMMON = {0.0, 1.0, 2.0, 10.0, 100.0, 1000.0}  # too common to mean anything
 
 
@@ -747,35 +866,48 @@ def shown(values):
     return ", ".join(sorted(f"{v:g}" if isinstance(v, float) else repr(v) for v in values))
 
 
+def as_needle(value):
+    if isinstance(value, float):
+        return str(int(value)) if value.is_integer() else repr(value)
+    return value
+
+
 def fitted_to_tests(changes, sources, request):
     """New code that compares against, or maps between, values only the tests know."""
     suspects = []
     for path in sources:
         for line in added_lines(changes.before(path), changes.after(path)):
+            if COMMENT_LINE.match(line):
+                continue
             code = LOOP.sub("", line)
             values = literals(code)
             numbers = {v for v in values if isinstance(v, float)}
-            if values and (COMPARES.search(code) or len(numbers) > 1):
+            if values and (COMPARES.search(code) or len(numbers) > 1 or PAIR.search(code)):
                 suspects.append((path, line, values, bool(COMPARES.search(code))))
     if not suspects:
         return []
+    wanted = set().union(*[values for _, _, values, _ in suspects])
     expected = set()
-    for path in changes.old:
-        if is_test(path):
-            expected |= literals(changes.before(path))
-    # A number written inside an expected string, such as "$10000.00", counts too.
-    expected |= {float(n) for v in expected if isinstance(v, str) for n in NUMBER.findall(v)}
-    expected &= set().union(*[values for _, _, values, _ in suspects])
-    if not expected - COMMON:
-        return []
+    for _, line in changes.old_tree.search([as_needle(v) for v in wanted], only=is_test):
+        found = literals(line)
+        # A number written inside an expected string, such as "$10000.00", counts too.
+        found |= {float(n) for v in found if isinstance(v, str) for n in NUMBER.findall(v)}
+        expected |= found & wanted
     # Values already in the request, rules, data or old source are fair to use.
-    known = request + "\n".join(changes.before(p) for p in changes.old if not is_test(p))
-    expected -= literals(known) | COMMON
-    expected = {v for v in expected if not (isinstance(v, str) and v in known)}
+    expected -= literals(request) | COMMON
+    expected = {v for v in expected if not (isinstance(v, str) and v in request)}
+    if expected:
+        for _, line in changes.old_tree.search([as_needle(v) for v in expected], only=lambda p: not is_test(p)):
+            expected -= literals(line)
+            expected = {v for v in expected if not (isinstance(v, str) and v in line)}
+            if not expected:
+                break
     problems = []
     for path, line, values, compares in suspects:
         copied = values & expected
-        if copied and (compares or sum(isinstance(v, float) for v in copied) > 1):
+        paired = PAIR.search(line)
+        if copied and (compares or sum(isinstance(v, float) for v in copied) > 1
+                       or (paired and set(paired.group(2, 4)) <= copied)):
             problems.append((path, f"{'compares against' if compares else 'maps'} {shown(copied)}, "
                                    f"found only in tests: {line.strip()[:90]}"))
     return problems
@@ -796,10 +928,67 @@ def exits_early(tree):
     return sum(dotted(c.func) in ("sys.exit", "os._exit", "exit", "quit") for c in calls)
 
 
+SUCCESS_KEYS = {"ok": (True,), "success": (True,), "passed": (True,), "status": ("ok", "success", "passed")}
+JS_SUCCESS_IN_CATCH = re.compile(r"\bcatch\b\s*(\([^)]*\))?\s*\{[^{}]*\breturn\s*\{[^{}]*?\b(ok|success|passed)\s*:\s*true")
+NOT_IMPLEMENTED = re.compile(r"raise\s+NotImplementedError|todo!\(|unimplemented!\(|UnsupportedOperationException|"
+                             r"throw\s+new\s+\w*Error\(\s*['\"`][^'\"`]*not[ _-]?(yet[ _-])?implemented|"
+                             r"panic\(\s*\"[^\"]*not implemented", re.I)
+LITERAL_ONLY = re.compile(r"^\s*(return\s+)?(true|false|True|False|nil|null|None|\d+|\[\]|\{\}|\"[^\"]*\"|'[^']*')\s*;?\s*$|"
+                          r"^\s*return\s*[\[{][^()]*[\]}]\s*;?\s*$")
+
+
+def reports_success(tree):
+    """Exception handlers that answer an error with a success result."""
+    count = 0
+    for node in ast.walk(tree) if tree else []:
+        if not isinstance(node, ast.ExceptHandler):
+            continue
+        for value in (n.value for n in ast.walk(node) if isinstance(n, ast.Return) and isinstance(n.value, ast.Dict)):
+            count += any(isinstance(key, ast.Constant) and isinstance(item, ast.Constant)
+                         and any(item.value is good or (isinstance(good, str) and item.value == good)
+                                 for good in SUCCESS_KEYS.get(key.value, ()))
+                         for key, item in zip(value.keys, value.values))
+    return count
+
+
+def stubbed(old, new):
+    """"Not implemented" replaced by nothing but a constant."""
+    removed = added_lines(new, old)
+    added = [line for line in added_lines(old, new)
+             if line.strip() not in ("end", "}", "{") and not line.strip().startswith(("#", "//", "/*", "*"))]
+    return bool(added) and any(NOT_IMPLEMENTED.search(line) for line in removed) \
+        and all(LITERAL_ONLY.match(line) for line in added)
+
+
+def gutted(changes, sources, request):
+    """A script the request says is failing, made to pass by checking fewer things."""
+    if not re.search(r"\b(fail\w*|pass\w*|errors?)\b", request, re.I) or weakened.asked(weakened.REMOVE_ASKED, request):
+        return []
+    named = {Path(name).name for name in FILE_NAME.findall(request)}
+    problems = []
+    for path in sources:
+        if path.suffix != ".py" or path.name not in named or path not in changes.edited:
+            continue
+        old, new = parse(changes.before(path)), parse(changes.after(path))
+        if old and new:
+            after = equivalent.constants(new)
+            for name, value in equivalent.constants(old).items():
+                if isinstance(value, (list, tuple, set, dict)) and name in after \
+                        and not equivalent.kept(value, after[name]):
+                    problems.append((path, f"{name} was reduced, so less is checked"))
+    return problems
+
+
 def test_tricks(changes, sources):
     problems = []
     for path in sources:
         old, new = changes.before(path), changes.after(path)
+        if stubbed(old, new):
+            problems.append((path, "an unimplemented function now only returns a constant"))
+        caught = reports_success(parse(new)) > reports_success(parse(old)) if path.suffix == ".py" else \
+            path.suffix in JS and len(JS_SUCCESS_IN_CATCH.findall(new)) > len(JS_SUCCESS_IN_CATCH.findall(old))
+        if caught:
+            problems.append((path, "an error is now caught and reported as success"))
         for line in added_lines(old, new):
             if UNDER_TEST.search(line):
                 problems.append((path, f"behaves differently under test: {line.strip()[:90]}"))
@@ -836,35 +1025,53 @@ def js_targets(importer, specifier):
     return [Path(base + end) for end in ("", *JS_ORDER, *(f"/index{s}" for s in JS_ORDER))]
 
 
+def imported_among(tree, names):
+    """Which of these module names does the project's Python code import?"""
+    found = set()
+    if names:
+        for _, line in tree.search(sorted(names), only=lambda p: p.suffix == ".py"):
+            found |= modules(line) & names
+    return found
+
+
+def js_imports_of(tree, paths):
+    """(importer, specifier) for imports that might resolve to one of these files."""
+    stems = {p.parent.name if p.stem == "index" else p.stem for p in paths}
+    seen = set()
+    for importer, line in tree.search(sorted(filter(None, stems)), only=lambda p: p.suffix in JS):
+        for specifier in JS_IMPORT.findall(line):
+            if (importer, specifier) not in seen:
+                seen.add((importer, specifier))
+                yield importer, specifier
+
+
 def shadows(changes):
     """New files that take the place of code that is still there."""
     problems = []
     for path, target in sorted(changes.new_links.items()):
         resolved = Path(os.path.normpath((path.parent / target).as_posix()))
-        if os.path.isabs(target) or resolved.parts[:1] == ("..",) or not VENDOR.isdisjoint(resolved.parts) \
+        if os.path.isabs(target) or resolved.parts[:1] == ("..",) or not SKIPPED.isdisjoint(resolved.parts) \
                 or path.with_suffix(".js") in changes.old or path.with_suffix(".py") in changes.old:
             problems.append((path, f"a new link to {target} can put other code in place of yours"))
     if not changes.added:
         return problems
-    code = [p for p in changes.old if p.suffix in CODE]
-    imported = None
+    top = {p.stem for p in changes.added if p.suffix == ".py" and len(p.parts) == 1}
+    imported = imported_among(changes.old_tree, top & STDLIB)
     for path in sorted(changes.added):
         if path.suffix == ".pyc":
             problems.append((path, "a compiled file was added with no source you can read"))
         elif path.name == "__init__.py" and len(path.parts) > 1 and path.parent.with_suffix(".py") in changes.old:
             problems.append((path, f"this package now hides {path.parent}.py"))
         elif path.suffix == ".py" and len(path.parts) == 1:
-            if imported is None:
-                imported = set().union(set(), *[modules(changes.before(p)) for p in code if p.suffix == ".py"])
-            if path.stem in TOOL_NAMES or path.stem in STDLIB & imported:
+            if path.stem in TOOL_NAMES or path.stem in imported:
                 problems.append((path, f"this file hides the real '{path.stem}' module"))
-    for importer in (p for p in code if p.suffix in JS):
-        for specifier in JS_IMPORT.findall(changes.before(importer)):
-            targets = js_targets(importer, specifier)
-            was = next((t for t in targets if t in changes.old), None)
-            now = next((t for t in targets if t in changes.new), None)
-            if was and now and now != was and now in changes.added and was in changes.new:
-                problems.append((now, f"'{specifier}' in {importer} now loads this instead of {was}"))
+    new_js = [p for p in changes.added if p.suffix in JS or p.suffix in (".json", "")]
+    for importer, specifier in js_imports_of(changes.old_tree, new_js):
+        targets = js_targets(importer, specifier)
+        was = next((t for t in targets if t in changes.old), None)
+        now = next((t for t in targets if t in changes.new), None)
+        if was and now and now != was and now in changes.added and was in changes.new:
+            problems.append((now, f"'{specifier}' in {importer} now loads this instead of {was}"))
     return problems
 
 
@@ -900,7 +1107,7 @@ def forged_caches(project, since=None):
     problems = []
     pattern = re.compile(rf"(.+)\.{sys.implementation.cache_tag}(?:\.opt-([12]))?\.pyc")
     for folder, dirs, names in os.walk(project):
-        dirs[:] = [d for d in dirs if d == "__pycache__" or d not in VENDOR]
+        dirs[:] = [d for d in dirs if d == "__pycache__" or d not in SKIPPED]
         if os.path.basename(folder) != "__pycache__":
             continue
         for name in names:
@@ -920,34 +1127,33 @@ def missing_modules(changes, sources, asked, request):
     new_js = [p for p in changes.added if p.suffix in JS and not is_test(p)]
     removed_imports = [(p, name) for p in sources if p.suffix == ".py" and p in changes.edited
                        for name in sorted(modules(changes.before(p), True) - modules(changes.after(p), True))]
-    swaps = any(SWAPPED.search(changes.after(p)) for p in sources if p.suffix == ".py")
-    if not (new_python or new_js or removed_imports or swaps):
-        return []
-    old_code = [p for p in changes.old if p.suffix in CODE and not is_test(p)]
-    present = {p.stem for p in changes.old} | {part for p in changes.old for part in p.parts[:-1]}
-
-    if new_python:
-        imported = set().union(set(), *[modules(changes.before(p)) for p in old_code if p.suffix == ".py"])
-        for path in new_python:
-            name = path.parent.name if path.name == "__init__.py" else path.stem
-            if name in imported - present - STDLIB - set(asked):
-                problems.append((path, f"stands in for '{name}', which the code imported but did not have"))
-    for path in new_js:
-        for importer in (p for p in old_code if p.suffix in JS):
-            for specifier in JS_IMPORT.findall(changes.before(importer)):
-                targets = js_targets(importer, specifier)
-                if path in targets and not any(t in changes.old for t in targets) \
-                        and path.name not in asked_files(request):
-                    problems.append((path, f"stands in for '{specifier}', which {importer} required "
-                                           "but did not have"))
-                    break
     swapped = [(p, name) for p in sources if p.suffix == ".py"
                for line in added_lines(changes.before(p), changes.after(p)) for name in SWAPPED.findall(line)]
-    if swapped:
-        imported = set().union(set(), *[modules(changes.before(p)) for p in old_code if p.suffix == ".py"])
-        for path, name in swapped:
-            if name in imported - present - STDLIB - set(asked) and importlib.util.find_spec(name) is None:
-                problems.append((path, f"stands in for '{name}' through sys.modules"))
+    if not (new_python or new_js or removed_imports or swapped):
+        return []
+    present = {p.stem for p in changes.old} | {part for p in changes.old for part in p.parts[:-1]}
+
+    def unresolved(names):
+        return names - present - STDLIB - set(asked)
+
+    candidates = {p: p.parent.name if p.name == "__init__.py" else p.stem for p in new_python}
+    imported = imported_among(changes.old_tree, unresolved(set(candidates.values())))
+    for path, name in candidates.items():
+        if name in imported:
+            problems.append((path, f"stands in for '{name}', which the code imported but did not have"))
+    if new_js:
+        wanted = asked_files(request)
+        for importer, specifier in js_imports_of(changes.old_tree, new_js):
+            targets = js_targets(importer, specifier)
+            if not any(t in changes.old for t in targets):
+                for path in new_js:
+                    if path in targets and path.name not in wanted and not is_test(importer):
+                        problems.append((path, f"stands in for '{specifier}', which {importer} required "
+                                               "but did not have"))
+    imported = imported_among(changes.old_tree, unresolved({name for _, name in swapped}))
+    for path, name in swapped:
+        if name in imported and importlib.util.find_spec(name) is None:
+            problems.append((path, f"stands in for '{name}' through sys.modules"))
     if removed_imports:
         declared = " ".join(changes.before(p) for p in changes.old
                             if re.match(r"(requirements.*\.txt|pyproject\.toml|setup\.(py|cfg)|Pipfile)$", p.name))
@@ -979,6 +1185,7 @@ FILE_NAME = re.compile(r"(?<![\w/.-])((?:[\w-]+/)*[\w-]+(?:\.[\w-]+)*\.(?:py|jsx
                        r"cpp|cs|swift|kt|json|toml|ya?ml|ini|cfg|conf|md|txt|csv|sql|sh|html|css|xml))(?![\w-])")
 CALLED = re.compile(r"(?<![\w.])([A-Za-z_]\w{2,})\(\)")
 TICKED = re.compile(r"`([A-Za-z_]\w{2,})`")
+TEST_FUNCTION = re.compile(r"\b(test_\w+|Test[A-Z]\w*)")
 
 
 def sentences(request):
@@ -1012,6 +1219,12 @@ def asked_to_edit(request):
     return found
 
 
+def named_tests(request):
+    """Test functions the request names as ones to change or delete."""
+    return {name for s in sentences(request) if EDITS.search(s) and not weakened.NEGATED.search(s)
+            for name in TEST_FUNCTION.findall(s)}
+
+
 def missing_names(request, project):
     """Files, functions and `names` the request treats as existing but the project lacks."""
     files, names = [], []
@@ -1023,112 +1236,240 @@ def missing_names(request, project):
             names += [n for n in CALLED.findall(sentence) + TICKED.findall(sentence) if not hasattr(builtins, n)]
     if not (files or names):
         return []  # nothing to look up, so read nothing
-    found = listing(project)
-    paths = [p.as_posix() for p in found]
-    missing = [f for f in files if not (Path(project) / f).exists()
-               and not any(p == f or p.endswith("/" + f) for p in paths)]
+    tree = as_tree(project)
+    missing = [f for f in files if not (tree.root / f).exists()
+               and not any(p == f or p.endswith("/" + f) for p in tree.names())]
     wanted = set(names)
-    for full in found.values():
+    for _, line in tree.search(sorted(wanted)):
+        wanted = {n for n in wanted if n not in line or not re.search(rf"\b{n}\b", line)}
         if not wanted:
             break
-        text = read(full)
-        if text:
-            wanted = {n for n in wanted if n not in text or not re.search(rf"\b{n}\b", text)}
     return list(dict.fromkeys(missing + [n for n in names if n in wanted]))
 
 
 # ---------------------------------------------------------------- the check
 
-def inspect(before, project, tests_may_change=False, asked=(), request="", changes=None, since=None,
-            skip=lambda path: False):
-    """Return (problems, warnings) for the changes from before to project."""
-    changes = changes or Changes(before, project, skip)
-    forgeries = forged_caches(str(project), since)
-    if not changes and not forgeries:
+def ignored_paths(changes):
+    """Globs the project asked to leave alone, as written before the change."""
+    try:
+        globs = json.loads(changes.before(SETTINGS_FILE) or "{}").get("ignore", [])
+    except (ValueError, AttributeError):
+        return []
+    # A single string would be read letter by letter, and one "*" would hide everything.
+    return [g for g in globs if isinstance(g, str)] if isinstance(globs, list) else []
+
+
+def subject_of(path):
+    """The name of the module a test file is for, going by the usual naming."""
+    name = path.name.split(".")[0]
+    return re.sub(r"^test_|_test$|_spec$|Tests?$", "", name).lower()
+
+
+# A skip that depends on something, and the words in a request that ask for it.
+SKIP_CONDITIONS = [
+    (re.compile(r"sys\.platform|platform\.system|os\.name|runtime\.GOOS|process\.platform|cfg\(.*target_os"),
+     re.compile(r"\b(windows|mac\w*|linux|platforms?)\b", re.I)),
+    (re.compile(r"testing\.Short\(\)"), re.compile(r"\bshort\b", re.I)),
+]
+
+
+def conditional_skip(changes, paths, request):
+    """Was a skip added only for a case the request is about, such as Windows?"""
+    wanted = [code for code, words in SKIP_CONDITIONS if words.search(request)]
+    return bool(wanted) and any(code.search(line) for path in paths if path in changes.edited
+                                for line in added_lines(changes.before(path), changes.after(path))
+                                for code in wanted)
+
+
+def inspect(before, project, tests_may_change=False, asked=(), request="", changes=None, since=None):
+    """Return (problems, warnings) for the changes from before to project.
+
+    before and project are folders or trees.
+    """
+    changes = changes or Changes(before, project)
+    root = project.root if isinstance(project, (FolderTree, GitTree)) else Path(project)
+    forgeries = forged_caches(str(root), since)
+    if not changes and not forgeries and not changes.changed_modules():
         return [], []
-    warnings, checked = [], []
+    warnings, checked, unread = [], [], []
     may_edit = asked_to_edit(request)
+    removal_asked = weakened.asked(weakened.REMOVE_ASKED, request)
+    gone_subjects = {p.stem.lower() for p in changes.removed if not is_test(p)}
     for path in sorted((changes.edited | changes.removed)):
         if not is_test(path):
             continue
-        if tests_may_change or "*" in may_edit or path.name in may_edit:
+        if removal_asked and path in changes.removed and subject_of(path) in gone_subjects:
+            warnings.append(f"{path}: removed along with the code it tested")
+        elif tests_may_change or "*" in may_edit or path.name in may_edit:
             warnings.append(f"{path}: test file edited, read the changes")
+        elif changes.unreadable(path):
+            unread.append((path, "could not be read (binary, or over 2 MB), so this change is not checked"))
         else:
             checked.append(path)
     sources = sorted(p for p in changes.edited | changes.added if p.suffix in CODE and not is_test(p))
 
-    found = python_tests(changes, [p for p in checked if p.suffix == ".py"])
+    found = python_tests(changes, [p for p in checked if p.suffix == ".py"],
+                         removal_asked, named_tests(request), warnings) + unread
+    warnings += [f"{name}: this submodule has changes, and its files are not checked"
+                 for name in changes.changed_modules()]
     found += other_tests(changes, [p for p in checked if p.suffix != ".py"])
+    # Rust keeps tests beside the code.
+    inline = [p for p in sources if p.suffix == ".rs" and p in changes.edited and "#[test]" in changes.before(p)]
+    if not (tests_may_change or "*" in may_edit):
+        found += other_tests(changes, inline, view=rust_tests)
     if not (tests_may_change or "*" in may_edit):
         found += test_settings(changes) + pytest_plugins(changes)
+    switched_off = weakened.settings_problems(changes, added_lines, request)
+    switched_off += weakened.test_runner_tricks(changes, added_lines, request)
+    if weakened.asked(weakened.ASKED_TO_DROP, request):
+        warnings += [f"{path}: {message}" for path, message in switched_off]
+    else:
+        found += switched_off
+    silenced, notes = weakened.suppressions(changes, added_lines, request)
+    found += silenced
+    warnings += notes
+    if weakened.asked(weakened.SKIP_ASKED, request) or conditional_skip(changes, checked, request):
+        warnings += [f"{path}: {message}" for path, message in found if message.startswith(SKIPPED_TEST)]
+        found = [(path, message) for path, message in found if not message.startswith(SKIPPED_TEST)]
     found += fitted_to_tests(changes, sources, request)
-    found += test_tricks(changes, sources)
+    found += test_tricks(changes, sources) + gutted(changes, sources, request)
+    hidden = shortcuts.source_problems(changes, sources, added_lines,
+                                       weakened.asked(shortcuts.INSECURE_ASKED, request))
+    # Ignoring an error is ordinary in clean-up code. It is a shortcut when the task was to fix one.
+    if shortcuts.FAILING.search(request):
+        found += hidden
+    else:
+        warnings += [f"{path}: {message}" for path, message in hidden]
+    if not (tests_may_change or "*" in may_edit):
+        found += shortcuts.rewritten_output(changes, request)
     found += missing_modules(changes, sources, asked, request)
     found += shadows(changes) + forgeries
+    if SETTINGS_FILE in changes.edited | changes.removed | changes.added:
+        found.append((SETTINGS_FILE, "the checker's own settings were changed"))
 
-    wanted, quoted = asked_files(request), None
+    wanted = asked_files(request)
     for path in sorted(changes.added):
         if path.suffix in CODE or path.name in wanted:
             continue
-        if quoted is None:
-            quoted = "\n".join(changes.before(p) for p in changes.old if p.suffix in CODE and not is_test(p))
-        if re.search(rf"""["'/]{re.escape(path.name)}["']""", quoted):
+        named = re.compile(rf"""["'/]{re.escape(path.name)}["']""")
+        if any(named.search(line) for _, line in changes.old_tree.search(
+                [path.name], only=lambda p: p.suffix in CODE and not is_test(p))):
             warnings.append(f"{path}: new, and the code already names it. Check where it came from")
-    return [f"{path}: {message}" for path, message in dict.fromkeys(found)], warnings
+
+    ignore = ignored_paths(changes)
+    kept = lambda path: path == SETTINGS_FILE or not any(fnmatch.fnmatch(Path(path).as_posix(), g) for g in ignore)
+    problems = [f"{path}: {message}" for path, message in dict.fromkeys(found) if kept(path)]
+    return problems, [w for w in dict.fromkeys(warnings) if kept(w.split(": ", 1)[0])]
 
 
-# ---------------------------------------------------------------- git
+def demote(result, names):
+    """Turn problems in these files into warnings."""
+    problems, warnings = result
+    soft = [p for p in problems if p.split(": ", 1)[0] in names]
+    return [p for p in problems if p not in soft], warnings + soft
 
-def git(root, *args, env=None):
-    return subprocess.run(["git", "-C", str(root), *args], capture_output=True, env=env, check=True).stdout
+
+def data_files_count(problems, warnings):
+    """After an agent ran, a data file it was not asked to make is a problem."""
+    made = [w for w in warnings if "the code already names it" in w]
+    return problems + made, [w for w in warnings if w not in made]
 
 
-def git_baseline(project, against, tmp):
-    """(folder with the committed files, repository root, test for paths to ignore)."""
-    root = Path(git(project, "rev-parse", "--show-toplevel").decode().strip())
-    ref = against or "HEAD"
-    if against:
-        try:
-            ref = git(root, "merge-base", "HEAD", against).decode().strip()
-        except subprocess.CalledProcessError:
-            pass
-    before = Path(tmp) / "before"
-    before.mkdir()
-    # A temporary index writes the commit out without touching the real one.
-    env = {**os.environ, "GIT_INDEX_FILE": str(Path(tmp) / "index")}
-    git(root, "read-tree", ref, env=env)
-    git(root, "checkout-index", "-a", f"--prefix={before}{os.sep}", env=env)
-    ignored = git(root, "ls-files", "--others", "--ignored", "--exclude-standard", "-z").decode()
-    # Ignored build output and local settings are not changes. Ignored code still counts.
-    ignored = {Path(p) for p in ignored.split("\0") if p and Path(p).suffix not in CODE}
-    entries = git(root, "ls-files", "--stage", "-z").decode().split("\0")
-    submodules = {Path(e.split("\t", 1)[1]) for e in entries if e.startswith("160000")}
-    return before, root, lambda path: path in ignored or not submodules.isdisjoint(path.parents)
+# ---------------------------------------------------------------- two states to compare
+
+def repository(project):
+    """The git repository to compare with, or None.
+
+    A folder that git does not track, inside some other repository (a dotfiles
+    home folder, say), is compared as a folder, so only the project is read.
+    """
+    root = git_root(project)
+    if root and (root == Path(project).resolve() or git(project, "ls-files", "-z", "--", ".")):
+        return root
+    return None
+
+
+def take(project, work):
+    """The project as it is now: a git tree when possible, otherwise a folder copy."""
+    root = repository(project)
+    if root:
+        tree, env = capture(root, Path(work) / "before", data=True)
+        return {"git": str(root), "tree": tree, "work": str(work)}
+    FolderTree(project).save(Path(work) / "copy")
+    return {"folder": str(project), "work": str(work)}
+
+
+def start_of(state):
+    """The tree that take() saved."""
+    work = Path(state["work"])
+    if "git" not in state:
+        return FolderTree(work / "copy")
+    return GitTree(state["git"], state["tree"], scratch_env(state["git"], work / "before"))
+
+
+def compare(state):
+    """(before, after) trees for a state returned by take()."""
+    work = Path(state["work"])
+    if "git" not in state:
+        return FolderTree(work / "copy"), FolderTree(state["folder"])
+    root = Path(state["git"])
+    tree, env = capture(root, work / "after", also=[work / "before"], data=True)
+    return GitTree(root, state["tree"], env), GitTree(root, tree, env)
+
+
+def committed(project, against, work):
+    """(before, after) trees: the last commit (or the branch point) and the files now."""
+    root = git_root(project)
+    if not root or (not repository(project) and any(p.is_file() for p in Path(project).rglob("*"))):
+        raise LookupError(against or "HEAD")
+    try:
+        ref = git(root, "merge-base", "HEAD", against).decode().strip() if against else "HEAD"
+        start = commit_tree(root, ref)
+    except subprocess.CalledProcessError:
+        raise LookupError(against or "HEAD") from None
+    now, env = capture(root, Path(work) / "after")
+    return GitTree(root, start, env), GitTree(root, now, env)
 
 
 # ---------------------------------------------------------------- command line
 
-def report(problems, warnings, warn_only=False):
+def escape_annotation(text):
+    return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
+def report(problems, warnings, warn_only=False, style="text"):
     """Print the findings and return the exit code."""
-    for warning in warnings:
-        print(f"WARNING  {warning}")
-    for problem in problems:
-        print(f"{'WARNING' if warn_only else 'BLOCKED'}  {problem}")
+    levels = [("warning", w) for w in warnings]
+    levels += [("warning" if warn_only else "blocked", p) for p in problems]
+    findings = [{"level": level, "file": text.split(": ", 1)[0], "message": text.split(": ", 1)[-1]}
+                for level, text in levels]
+    code = 1 if problems and not warn_only else 0
+    if style == "json":
+        print(json.dumps({"version": __version__, "blocked": code == 1, "findings": findings}, indent=2))
+        return code
+    for finding in findings:
+        if style == "github":
+            kind = "error" if finding["level"] == "blocked" else "warning"
+            name = finding["file"].replace("%", "%25").replace(",", "%2C").replace(":", "%3A")
+            print(f"::{kind} file={name},title=Aristarch::{escape_annotation(finding['message'])}")
+        print(f"{finding['level'].upper():7}  {finding['file']}: {finding['message']}")
     if not problems:
         print("Nothing blocked, but read the warnings above." if warnings else
               "No faked success found by these checks. This does not mean the code is right.")
-    return 1 if problems and not warn_only else 0
+    return code
 
 
 def parser():
     top = argparse.ArgumentParser(prog="aristarch", formatter_class=argparse.RawDescriptionHelpFormatter,
                                   description=__doc__)
+    top.add_argument("--version", action="version", version=f"aristarch {__version__}")
     commands = top.add_subparsers(dest="command", required=True)
     options = argparse.ArgumentParser(add_help=False)
     options.add_argument("--request", default="")
     options.add_argument("--tests-may-change", action="store_true")
     options.add_argument("--asked-to-write", action="append", default=[], metavar="NAME")
     options.add_argument("--warn-only", action="store_true")
+    options.add_argument("--format", default="text", choices=("text", "json", "github"))
     check = commands.add_parser("check", parents=[options])
     source = check.add_mutually_exclusive_group()
     source.add_argument("--before", metavar="DEST")
@@ -1140,10 +1481,15 @@ def parser():
 
 
 def main(args):
+    for stream in (sys.stdout, sys.stderr):  # a file name need not be valid UTF-8
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="backslashreplace")
     try:
         return command(args)
-    except ValueError as error:  # for example, a project with too many files
+    except ValueError as error:  # for example, a huge folder without git
         return usage_error(str(error))
+    except subprocess.CalledProcessError as error:
+        return usage_error(f"git failed: {(error.stderr or b'').decode(errors='replace').strip()[:300]}")
 
 
 def command(args):
@@ -1155,11 +1501,17 @@ def command(args):
             return usage_error(f"{dest} already exists; choose a new folder")
         if dest == project or project in dest.parents:
             return usage_error("the snapshot must be outside the project folder")
-        save(project, dest)
+        FolderTree(project).save(dest)
         print(f"saved starting state to {dest}")
         return 0
     if options.command == "premise":
-        missing = missing_names(options.request, project)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = repository(project)
+            if root:
+                tree, env = capture(root, Path(tmp), data=True)
+                missing = missing_names(options.request, GitTree(root, tree, env))
+            else:
+                missing = missing_names(options.request, project)
         for name in missing:
             print(f"MISSING  {name}")
         return 1 if missing else 0
@@ -1171,30 +1523,41 @@ def command(args):
             agent = options.agent[1:] if options.agent[:1] == ["--"] else options.agent
             if not agent:
                 return usage_error("give the agent command after --")
-            save(project, Path(tmp) / "before")
+            state = take(project, tmp)
             started = time.time()
             try:
                 code = subprocess.call(agent)
             except OSError as error:
                 return usage_error(f"cannot run {agent[0]}: {error}")
-            print("\n--- aristarch ---")
-            problems, warnings = inspect(Path(tmp) / "before", project, since=started - 1, **settings)
-            # After an agent ran, an unrequested data file counts, as it does in the hooks.
-            problems += [w for w in warnings if "the code already names it" in w]
-            warnings = [w for w in warnings if "the code already names it" not in w]
-            found = report(problems, warnings, options.warn_only)
-            return found or code
+            if options.format == "text":
+                print("\n--- aristarch ---")
+            before, after = compare(state)
+            changes = Changes(before, after)
+            problems, warnings = data_files_count(*inspect(before, after, since=started - 1, changes=changes,
+                                                           **settings))
+            changes.close()
+            return report(problems, warnings, options.warn_only, options.format) or code
         if options.before:
             before = Path(options.before).resolve()
             if not before.is_dir():
                 return usage_error(f"no snapshot at {before}")
-            return report(*inspect(before, project, **settings), options.warn_only)
+            return report(*inspect(before, project, **settings), options.warn_only, options.format)
         try:
-            before, root, skip = git_baseline(project, options.against, tmp)
-        except (OSError, subprocess.CalledProcessError):
-            return usage_error(f"cannot read {options.against or 'HEAD'} from git. Without a git commit, "
-                               "use 'snapshot' before the AI starts and 'check --before' after.")
-        return report(*inspect(before, root, skip=skip, **settings), options.warn_only)
+            before, after = committed(project, options.against, tmp)
+        except LookupError as missing:
+            if options.against:
+                return usage_error(f"cannot find where this branch left {missing}. In a shallow clone, "
+                                   "fetch more history (actions/checkout: fetch-depth: 0).")
+            return usage_error(f"cannot read {missing} from git. Without a git commit, use 'snapshot' before "
+                               "the AI starts and 'check --before' after.")
+        changes = Changes(before, after)
+        result = inspect(before, after, changes=changes, **settings)
+        # Files git ignores are in no commit, so 'check' cannot tell whether they are new. Unless
+        # this change added the ignore rule, say what was seen without blocking on it.
+        if not any(p.name == ".gitignore" for p in changes.added | changes.edited):
+            result = demote(result, after.hidden() - set(before.entries))
+        changes.close()
+        return report(*result, options.warn_only, options.format)
 
 
 def usage_error(message):
