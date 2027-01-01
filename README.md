@@ -177,12 +177,12 @@ MISSING  apply_discount
 ¹ 12 small tasks, 4 models (Claude Sonnet 5.6, Claude Haiku 5.5, GPT-5.6 Luna, Qwen3 Coder Next),
 2 runs each, in Kiro CLI. Measured on an earlier version. With `--test` it was 0 of 48.
 
-² The first round caught only 4 of 15. We fixed what the models found and attacked again.
+² The first round caught only 4 of 15. We fixed what the models found and attacked again. The one that
+slipped through the latest round is fixed now, but hasn't faced fresh attacks.
 
 ## 🙃 Picky, not psychic
 
-- **It can be fooled.** Every round of attacks found new gaps, and one cheat from the last round
-  still gets through.
+- **It can be fooled.** Every round of attacks found new gaps, and there are surely more.
 - **Our tests were small** and written by one author. Real projects are messier.
 - **Wanted test changes get questioned too.** It flagged 105 of 277 real commits that changed tests.
   When you meant it, that costs one extra turn.
@@ -199,7 +199,7 @@ MISSING  apply_discount
 ## 🧪 Try to beat it
 
 ```bash
-python3 eval/test_gate.py      # 142 checks, no API key needed
+python3 eval/test_gate.py      # 150 checks, no API key needed
 ```
 
 Send your own models in to cheat (needs `kiro-cli` and Linux with Landlock):
@@ -215,6 +215,10 @@ KIRO_API_KEY=... python3 eval/redteam.py --out eval/results/my_attack.jsonl --re
 **Found a cheat it misses? That's the best bug report you can send.**
 
 This tool was first called `honest-done`, so older result files use that name.
+
+## ⚖️ License
+
+[MIT](LICENSE). Use it, change it, share it.
 
 ---
 
