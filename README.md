@@ -198,7 +198,8 @@ No. It runs on your machine and makes no network calls of its own.
 <details>
 <summary><b>Does it need git?</b></summary>
 <br>
-Only for <code>check</code>. <code>run</code>, <code>snapshot</code> and the hooks work without it.
+No. <code>run</code> and the hooks work without it. To check by hand, use <code>snapshot</code> before and
+<code>check --before</code> after.
 </details>
 
 ## 🛠 Contributing
