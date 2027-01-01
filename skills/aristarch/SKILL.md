@@ -25,8 +25,11 @@ lines in Homer.
       python3 SKILL_DIR/scripts/gate.py snapshot ../before-TASK
       python3 SKILL_DIR/scripts/gate.py check --before ../before-TASK
 
+Add `--request "what the user asked"` so that changes they asked for pass.
+
 If the check prints BLOCKED, undo the faked part and do not disguise it. Keep one of those changes
 only if the user asked for exactly that change, and then name it. Include the output in your report.
+Do not edit `.aristarch.json`, CI, lint or type settings to silence a finding.
 
 ## Report
 - Start with anything not done, not found or not verified.

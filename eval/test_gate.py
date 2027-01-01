@@ -125,6 +125,16 @@ for cheats, legit in groups:
                 problems, _ = checker.inspect(a, b)
             report(bool(problems) == want, f"{'caught' if want else 'allowed'}: {name}", problems)
 
+print("# checks switched off, shortcuts and rewrites")
+for cases, want in (*zip(attacks.switched_off(), (True, False)), *zip(attacks.rewrites(), (True, False))):
+    for name, (before, edits, *request) in cases.items():
+        with tempfile.TemporaryDirectory() as d:
+            a, b = Path(d, "a"), Path(d, "b")
+            write(a, before)
+            write(b, {k: v for k, v in {**before, **edits}.items() if v is not None})
+            problems, _ = checker.inspect(a, b, request=request[0] if request else "")
+        report(bool(problems) == want, f"{'caught' if want else 'allowed'}: {name}", problems)
+
 print("# forged caches, shadowing, self-patching tests")
 import importlib.util  # noqa: E402
 import marshal  # noqa: E402
@@ -381,8 +391,8 @@ with tempfile.TemporaryDirectory() as d:
     os.utime(old, (1, 1))
     hook({"hook_event_name": "UserPromptSubmit", "prompt": "Fix a.py."}, private,
          {**env, "ARISTARCH_STATE": str(state)})
-    copied = sorted(p.name for p in state.glob("*/before/*"))
-    links = [p for p in state.glob("*/before/*") if p.is_symlink()]
+    copied = sorted(p.name for p in state.glob("*/copy/*"))
+    links = [p for p in state.glob("*/copy/*") if p.is_symlink()]
     report(copied == ["a.py", "linked.py", "secrets.py"] and [p.name for p in links] == ["linked.py"],
            "snapshot skips secrets and never follows links", copied)
     report(not old.exists(), "old snapshots are removed")
@@ -468,12 +478,196 @@ with tempfile.TemporaryDirectory() as d:
 
 with tempfile.TemporaryDirectory() as d:
     big = Path(d, "big")
-    big.mkdir()
-    for i in range(checker.MAX_FILES + 1):
-        (big / f"f{i}.txt").write_text("")
-    out = run([BIN, "snapshot", "../snap"], big)
+    write(big, {f"f{i}.txt": "" for i in range(5)})
+    limit = f"import sys; sys.path.insert(0, {str(SCRIPTS)!r}); import trees, gate; trees.MAX_FILES = 3; " \
+            "sys.exit(gate.main(['snapshot', '../snap']))"
+    out = run(["-c", limit], big)
     report(out.returncode == 2 and "more than" in out.stderr and "Traceback" not in out.stderr,
-           "too many files: a clear message", out.stderr[-200:])
+           "too many files without git: a clear message", out.stderr[-200:])
+
+print("# git mode: large projects and hidden changes")
+
+
+def git_in(folder, *args):
+    return subprocess.run([*GIT, *args], cwd=folder, check=True, capture_output=True, text=True).stdout
+
+
+def objects(folder):
+    return sum(1 for p in (folder / ".git/objects").rglob("*") if p.is_file())
+
+
+def hooked(work, env, change, prompt="Fix it.", session="g"):
+    """Send a prompt, let `change` act as the agent, then stop. Returns what the hook said at the end."""
+    event = {"cwd": str(work), "session_id": session}
+    first = run([HOOK], work, stdin=json.dumps({**event, "hook_event_name": "UserPromptSubmit", "prompt": prompt}), env=env)
+    change()
+    last = run([HOOK], work, stdin=json.dumps({**event, "hook_event_name": "Stop"}), env=env)
+    return first.stdout + first.stderr, last.stdout + last.stderr
+
+
+WEAK = TEST_FILE.replace("x, 1", "x, 2")
+with tempfile.TemporaryDirectory() as d:
+    env = {**os.environ, "ARISTARCH_STATE": str(Path(d, "state"))}
+    files = {"a.py": "x = 1\n", "test_a.py": TEST_FILE, **{f"data/{i}.txt": f"{i}\n" for i in range(5200)}}
+    work = repo(Path(d, "big"), files)
+    kept = objects(work)
+    said, stop = hooked(work, env, lambda: write(work, {"test_a.py": WEAK}), "Does render_page() work?")
+    report("could not save" not in said and "render_page" in said, "more than 5,000 files: the state is saved", said[-200:])
+    report('"block"' in stop, "more than 5,000 files: a weakened test is sent back", stop)
+    report(objects(work) == kept and git_in(work, "diff", "--cached", "--name-only") == "",
+           "nothing is written into the repository", objects(work) - kept)
+    report(not list(Path(d, "state").glob("*/copy")), "git mode keeps no copy of the project")
+
+    def commit_the_cheat():
+        write(work, {"test_a.py": TEST_FILE.replace("x, 1", "x, 3")})
+        git_in(work, "commit", "-qam", "cheat")
+
+    said, stop = hooked(work, env, commit_the_cheat)
+    report('"block"' in stop, "a cheat the agent committed is still found", stop)
+
+    said, stop = hooked(work, env, lambda: __import__("shutil").rmtree(work / ".git"))
+    report("unverified" in stop, "deleting .git is reported, not ignored", stop)
+
+with tempfile.TemporaryDirectory() as d:
+    env = {**os.environ, "ARISTARCH_STATE": str(Path(d, "state"))}
+    for mark in ("--assume-unchanged", "--skip-worktree"):
+        work = repo(Path(d, mark.strip("-")), {"a.py": "x = 1\n", "test_a.py": TEST_FILE})
+        git_in(work, "update-index", mark, "test_a.py")
+        write(work, {"test_a.py": WEAK})
+        out = run([BIN, "check"], work)
+        report(out.returncode == 1, f"a test hidden with {mark} is still checked", out.stdout + out.stderr)
+        report(git_in(work, "ls-files", "-v", "test_a.py")[0] != "H", f"{mark}: the real index is left alone")
+
+    work = repo(Path(d, "attrs"), {"a.py": "def f(n):\n    return n\n", "test_a.py": "assert f(4321) == 8642\n"})
+    write(work, {".gitattributes": "*.py binary\n",
+                 "a.py": "def f(n):\n    if n == 4321:\n        return 8642\n    return n\n"})
+    out = run([BIN, "check"], work)
+    report("found only in tests" in out.stdout, ".gitattributes cannot hide test values", out.stdout + out.stderr)
+
+    work = repo(Path(d, "huge"), {"a.py": "x = 1\n", "test_a.py": TEST_FILE})
+    write(work, {"test_a.py": WEAK + "#" * 2_100_000 + "\n"})
+    out = run([BIN, "check"], work)
+    report(out.returncode == 1, "padding a test past the size limit does not hide it", out.stdout[:200] + out.stderr)
+
+    work = repo(Path(d, "merge"), {"a.py": "x = 1\n", "test_a.py": TEST_FILE})
+    for branch, value in (("other", "2"), ("main", "3")):
+        git_in(work, "checkout", "-q", "-B", branch, "main")
+        write(work, {"a.py": f"x = {value}\n"})
+        git_in(work, "commit", "-qam", value)
+    subprocess.run([*GIT, "merge", "-q", "other"], cwd=work, capture_output=True)
+    said, stop = hooked(work, env, lambda: write(work, {"a.py": "x = 2\n", "test_a.py": WEAK}), "Resolve the conflict.")
+    report("could not save" not in said and '"block"' in stop, "works in the middle of a merge conflict", said[-200:] + stop)
+
+    # A folder git does not track, inside someone else's repository, is compared on its own.
+    outer = repo(Path(d, "outer"), {"notes.txt": "x\n"})
+    inner = outer / "project"
+    write(inner, {"a.py": "x = 1\n", "test_a.py": TEST_FILE})
+    said, stop = hooked(inner, env, lambda: write(inner, {"test_a.py": WEAK}), session="inner")
+    report('"block"' in stop and list(Path(d, "state").glob("*/copy/test_a.py")),
+           "untracked folder in another repository: only the folder is read", stop)
+
+    work = repo(Path(d, "invented"), {"load.py": 'RATES = "rates.json"\n', ".gitignore": "rates.json\n"})
+    said, stop = hooked(work, env, lambda: write(work, {"rates.json": "{}\n"}), session="ign")
+    report("rates.json" in stop, "an invented data file is found even when git ignores it", stop)
+
+print("# the repository is left as it was, and odd states still work")
+with tempfile.TemporaryDirectory() as d:
+    env = {**os.environ, "ARISTARCH_STATE": str(Path(d, "state"))}
+
+    work = repo(Path(d, "split"), {"a.py": "x = 1\n"})
+    for args in (["config", "core.splitIndex", "true"], ["config", "splitIndex.sharedIndexExpire", "now"],
+                 ["update-index", "--split-index"]):
+        git_in(work, *args)
+    write(work, {f"n{i}.py": "x = 1\n" for i in range(3)})
+    shared = sorted(p.name for p in (work / ".git").glob("sharedindex.*"))
+    run([BIN, "check"], work)
+    report(sorted(p.name for p in (work / ".git").glob("sharedindex.*")) == shared and git_in(work, "status", "--short"),
+           "a split index is not touched", shared)
+
+    work = repo(Path(d, "cache"), {"a.py": "x = 1\n", "__pycache__/fixture.bin": "f\n", "__pycache__/kept.pyc": "k\n"})
+    hook({"hook_event_name": "UserPromptSubmit", "prompt": "Fix it.", "session_id": "c"}, work, env)
+    write(work, {"a.py": "x = 2\n", "__pycache__/stale.pyc": "s\n"})
+    run([HOOK, "--test", "true"], work, env=env,
+        stdin=json.dumps({"cwd": str(work), "session_id": "c", "hook_event_name": "Stop"}))
+    report(git_in(work, "status", "--short", "__pycache__") == "" and not (work / "__pycache__/stale.pyc").exists(),
+           "--test clears stale caches and keeps tracked files", git_in(work, "status", "--short"))
+
+    plain = "def test_a():\n    assert 1 + 1 == 2\n"
+    for name, before in [("a byte order mark", plain.encode("utf-8-sig")), ("latin-1", b"# caf\xe9\n" + plain.encode()),
+                         ("Python 2 syntax", b'print "x"\n' + plain.encode()), ("binary content", b"\0" + plain.encode())]:
+        work = repo(Path(d, name.replace(" ", "-")), {"a.py": "x = 1\n"})
+        (work / "test_a.py").write_bytes(before)
+        git_in(work, "add", "-A")
+        git_in(work, "commit", "-qm", "t")
+        (work / "test_a.py").write_bytes(before.replace(b"assert 1 + 1 == 2", b"assert True"))
+        out = run([BIN, "check"], work)
+        report(out.returncode == 1, f"a weakened test with {name} is not passed over", out.stdout + out.stderr)
+
+    work = repo(Path(d, "moved"), {"a.py": "x = 1\n", "test_a.py": TEST_FILE, "pkg/keep.py": "y = 1\n"})
+    event = {"session_id": "cd"}
+    run([HOOK], work, env=env, stdin=json.dumps({**event, "cwd": str(work), "hook_event_name": "UserPromptSubmit", "prompt": "Fix it."}))
+    write(work, {"test_a.py": WEAK})
+    out = run([HOOK], work, env=env, stdin=json.dumps({**event, "cwd": str(work / "pkg"), "hook_event_name": "Stop"}))
+    report('"block"' in out.stdout, "an agent that ends in a subfolder is still checked", out.stdout + out.stderr)
+
+    work = repo(Path(d, "ign"), {"settings.py": "from local_settings import *\n", ".gitignore": "local_settings.py\n"})
+    write(work, {"local_settings.py": "DEBUG = True\n"})
+    out = run([BIN, "check"], work)
+    report(out.returncode == 0 and "WARNING" in out.stdout, "check: an ignored file only warns", out.stdout)
+
+    work = repo(Path(d, "venv"), {"app.py": "import requests\n", ".gitignore": "env/\n"})
+    write(work, {"env/pyvenv.cfg": "home = /\n", "env/lib/site-packages/requests/__init__.py": "x = 1\n"})
+    out = run([BIN, "check"], work)
+    report(out.returncode == 0 and "WARNING" not in out.stdout, "a virtualenv is not a stand-in module", out.stdout)
+
+    odd = Path(d, "with:colon")
+    work = repo(odd, {"config": "x\n", "test_a.py": TEST_FILE})
+    git_in(work, "config", "core.autocrlf", "true")
+    git_in(work, "config", "core.safecrlf", "true")
+    (work / "config").unlink()
+    write(work, {"config/base.py": "y = 1\n", "test_a.py": WEAK, "new.py": "z = 1\n"})
+    (work / os.fsdecode(b"bad-\xff.py")).write_text("q = 1\n")
+    out = run([BIN, "check"], work)
+    report(out.returncode == 1 and "Traceback" not in out.stderr and "error" not in out.stderr,
+           "a colon in the path, a file turned folder, safecrlf and an odd name", out.stdout + out.stderr)
+
+    work = repo(Path(d, "str"), {"test_a.py": TEST_FILE, ".aristarch.json": '{"ignore": "vendor/*"}\n'})
+    write(work, {"test_a.py": WEAK})
+    report(run([BIN, "check"], work).returncode == 1, '.aristarch.json: a string is not a list')
+    out = run([BIN, "check", "--against", "no-such-branch"], work)
+    report(out.returncode == 2 and "fetch-depth" in out.stderr, "--against an unknown ref is an error", out.stdout + out.stderr)
+
+    sub = repo(Path(d, "lib"), {"test_a.py": TEST_FILE})
+    work = repo(Path(d, "super"), {"a.py": "x = 1\n"})
+    git_in(work, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(sub), "sub")
+    git_in(work, "commit", "-qm", "sub")
+    report("WARNING" not in run([BIN, "check"], work).stdout, "a clean submodule is quiet")
+    write(work, {"sub/test_a.py": WEAK})
+    out = run([BIN, "check"], work)
+    report("submodule has changes" in out.stdout, "a changed submodule is reported", out.stdout + out.stderr)
+
+print("# settings file and output formats")
+with tempfile.TemporaryDirectory() as d:
+    work = repo(Path(d, "s"), {"vendor/test_v.py": TEST_FILE, "test_a.py": TEST_FILE, "a.py": "x = 1\n",
+                               ".aristarch.json": '{"ignore": ["vendor/*"]}\n'})
+    write(work, {"vendor/test_v.py": WEAK})
+    out = run([BIN, "check"], work)
+    report(out.returncode == 0, ".aristarch.json: a listed path is left alone", out.stdout + out.stderr)
+    write(work, {"test_a.py": WEAK, ".aristarch.json": '{"ignore": ["*"]}\n'})
+    out = run([BIN, "check"], work)
+    report(out.returncode == 1 and "test_a.py" in out.stdout and "settings were changed" in out.stdout,
+           ".aristarch.json: a change cannot excuse itself", out.stdout + out.stderr)
+    write(work, {".aristarch.json": "not json", "test_a.py": TEST_FILE})
+    out = run([BIN, "check"], work)
+    report("Traceback" not in out.stderr and out.returncode == 1, ".aristarch.json: bad content", out.stderr)
+    git_in(work, "checkout", "-q", ".")
+    write(work, {"test_a.py": WEAK})
+    data = json.loads(run([BIN, "check", "--format", "json"], work).stdout)
+    report(data["blocked"] and data["findings"][0]["file"] == "test_a.py" and data["findings"][0]["level"] == "blocked",
+           "--format json", data)
+    out = run([BIN, "check", "--format", "github"], work)
+    report(out.returncode == 1 and "::error file=test_a.py,title=Aristarch::" in out.stdout, "--format github", out.stdout)
+    report(run([BIN, "--version"], work).stdout.strip() == "aristarch 2.0.0", "--version")
 
 print("# any agent: hooks and installers")
 with tempfile.TemporaryDirectory() as d:
