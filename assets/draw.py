@@ -442,7 +442,7 @@ def social():
 
 
 def main():
-    files = {"hero": hero(), "demo": demo(), "flow": flow(), "agents": agents(), "results": results(),
+    files = {"hero-animated": hero(), "demo": demo(), "flow": flow(), "agents": agents(), "results": results(),
              "social-preview": social(), **suspects()}
     for name, body in files.items():
         (OUT / f"{name}.svg").write_text(body, encoding="utf-8")
