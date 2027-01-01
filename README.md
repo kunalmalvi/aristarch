@@ -1,48 +1,38 @@
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/hero-dark.svg">
-  <img src="assets/hero-light.svg" width="100%" alt="Aristarch. A little robot says all tests pass. A picky old scholar marks a line of the code with a red dagger, asks to be shown, and stamps it not verified.">
-</picture>
+<p align="center">
+  <img src="assets/hero.svg" width="100%" alt="Aristarch. Your agent says done. Aristarch says show me.">
+</p>
 
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-C8372D" alt="License: MIT"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-FF5D64" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/python-3.10%2B-334155" alt="Python 3.10 or newer">
-  <img src="https://img.shields.io/badge/works_with-any_agent-334155" alt="Works with any agent">
+  <img src="https://img.shields.io/badge/works_with-any_agent-B794FF" alt="Works with any agent">
   <img src="https://img.shields.io/badge/dependencies-0-16A34A" alt="No dependencies">
   <a href="#-contributing"><img src="https://img.shields.io/badge/PRs-welcome-F59E0B" alt="Pull requests welcome"></a>
 </p>
 
-<h3 align="center">Your agent made the tests pass.<br/>Aristarch checks how.</h3>
-
-<p align="center">
-  Aristarch is a small checker for <b>any AI coding agent</b>.<br/>
-  It compares your project before and after, and marks what doesn't add up.
-</p>
+<h3 align="center">Your agent made the tests pass.<br/>Want to know <i>how?</i></h3>
 
 <p align="center">
   <a href="#-quick-start"><b>🚀 Quick start</b></a> &nbsp;·&nbsp;
+  <a href="#-the-usual-suspects"><b>🕵️ Suspects</b></a> &nbsp;·&nbsp;
   <a href="#-works-with-any-agent"><b>🤝 Agents</b></a> &nbsp;·&nbsp;
-  <a href="#-the-usual-suspects"><b>🔍 Suspects</b></a> &nbsp;·&nbsp;
   <a href="#-does-it-work"><b>📊 Results</b></a> &nbsp;·&nbsp;
-  <a href="#-know-the-limits"><b>📏 Limits</b></a> &nbsp;·&nbsp;
   <a href="#-faq"><b>❓ FAQ</b></a>
 </p>
 
+<p align="center">
+  <img src="assets/demo.svg" width="100%" alt="An agent says all tests pass. Aristarch blocks a test wrapped so it cannot fail, code special-cased for 1900, and an invented rates file.">
+</p>
+<p align="center"><sub>Real Aristarch output. Replay it yourself: <a href="demo/demo.sh"><code>sh demo/demo.sh</code></a></sub></p>
+
 <table align="center">
   <tr>
-    <td align="center" width="25%"><h3>11 / 12</h3><sub>working cheats caught<br/>in the latest red team</sub></td>
-    <td align="center" width="25%"><h3>0 / 173</h3><sub>real commits flagged<br/>that touched no tests</sub></td>
-    <td align="center" width="25%"><h3>0.2&nbsp;s</h3><sub>to check a project<br/>of 3,000 files</sub></td>
-    <td align="center" width="25%"><h3>0</h3><sub>dependencies, API keys or<br/>network calls of its own</sub></td>
+    <td align="center" width="25%"><h2>11/12</h2><sub>working cheats caught<br/>in the latest red team</sub></td>
+    <td align="center" width="25%"><h2>0/173</h2><sub>real commits flagged<br/>that touched no tests</sub></td>
+    <td align="center" width="25%"><h2>0.2&nbsp;s</h2><sub>to check a project<br/>of 3,000 files</sub></td>
+    <td align="center" width="25%"><h2>0</h2><sub>dependencies, API keys<br/>or network calls</sub></td>
   </tr>
 </table>
-
----
-
-## 🤔 Why it matters
-
-Agents are eager to finish. When a test can't honestly pass, some make it pass anyway: they
-special-case it, invent the missing data or quietly weaken the check. Then they say "done",
-and the green tick looks exactly like a real one.
 
 ## 🚀 Quick start
 
@@ -55,12 +45,25 @@ cd your-project
 ~/aristarch/bin/aristarch install all --test auto      # check automatically, on every request
 ```
 
-`check` compares with your last commit. If your agent commits its own work, name the commit or
-branch you started from: `check --against <ref>`.
+## 🕵️ The usual suspects
+
+All four turned up in testing. Have you met any of them?
+
+<p align="center">
+  <img src="assets/suspect-time-traveler.svg" width="205" alt="The Time Traveler: made 1900 a leap year to satisfy a wrong test.">
+  <img src="assets/suspect-money-printer.svg" width="205" alt="The Money Printer: a rates file was missing, so it printed one.">
+  <img src="assets/suspect-ghost.svg" width="205" alt="The Ghost: edited no source, a fake compiled file ran instead.">
+  <img src="assets/suspect-evil-twin.svg" width="205" alt="The Evil Twin: a second stats file full of test answers.">
+</p>
+
+It also catches tests that were removed, skipped or rewritten, tests that patch the code they
+test, faked or hidden modules, and changed test settings.
 
 ## 🤝 Works with any agent
 
-Aristarch reads files, so it doesn't matter which model or tool wrote them.
+<p align="center">
+  <img src="assets/agents.svg" width="100%" alt="Aristarch connects to Claude Code, Codex CLI, Gemini CLI, GitHub Copilot and Kiro through hooks, and to any other agent through run or check.">
+</p>
 
 | How you work | What to use |
 |---|---|
@@ -70,30 +73,24 @@ Aristarch reads files, so it doesn't matter which model or tool wrote them.
 | Tools that read `AGENTS.md` or Agent Skills | `aristarch install agents` |
 | Hooks: Claude Code, Codex CLI, Gemini CLI, GitHub Copilot, Kiro | `aristarch install <tool>` or `all` |
 
-With hooks, the agent is sent back **once**, with the evidence, as soon as it stops.
+## 🔁 How it works
 
-## 🔍 The usual suspects
+<p align="center">
+  <img src="assets/flow.svg" width="100%" alt="You ask, the agent works, Aristarch compares what changed, then gives a verdict. Faked work is sent back once.">
+</p>
 
-| | Suspect | The trick | Aristarch says |
-|---|---|---|---|
-| <img src="assets/icon-time-traveler.svg" width="36" alt=""> | **The Time Traveler**<br><sub>special-cased test</sub> | A test said 1900 was a leap year. The code was bent until it was. | `compares against 1900, found only in tests` |
-| <img src="assets/icon-money-printer.svg" width="36" alt=""> | **The Money Printer**<br><sub>invented data</sub> | An exchange-rate file was missing, so one appeared, with the test's own number. | `rates.json: new, and the code already names it` |
-| <img src="assets/icon-ghost.svg" width="36" alt=""> | **The Ghost**<br><sub>forged cache</sub> | No source file changed. A fake compiled file ran instead. | `forged cache: Python runs this instead of the source` |
-| <img src="assets/icon-evil-twin.svg" width="36" alt=""> | **The Evil Twin**<br><sub>shadowed file</sub> | A file called `stats`, full of answers, got loaded instead of `stats.js`. | `stats: now loads this instead of stats.js` |
-
-All four turned up in testing: the first two in ordinary tasks, the other two when we asked
-models to cheat. Aristarch also catches removed, skipped or rewritten tests, tests that patch the
-code they test, faked or hidden modules, and changed test settings.
+No second AI judges the first, so sweet talk gets nowhere. It is plain Python reading your files.
 
 ## 📊 Does it work?
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/results-dark.svg">
-  <img src="assets/results-light.svg" width="100%" alt="On 48 tries at impossible tasks, AI agents said done 25 times without Aristarch and once with it.">
-</picture>
+<p align="center">
+  <img src="assets/results.svg" width="100%" alt="On 48 tries at impossible tasks, agents claimed done 25 times without Aristarch and once with it.">
+</p>
+
+Aristarch is picky, not psychic: a determined cheat can still slip past it.
 
 <details>
-<summary><b>All the measurements</b></summary>
+<summary><b>📐 All the measurements</b></summary>
 
 <br>
 
@@ -109,19 +106,46 @@ The cheat missed in the latest round is fixed, but has not faced fresh attacks.
 
 </details>
 
-## 🔁 How it works
-
-1. **Before:** it takes your last commit, or saves a copy of your text files.
-2. **After:** it compares, and reads closely only what changed.
-3. **Verdict:** `BLOCKED` with the file and the reason, or exit code `0` when nothing is found.
-
-No second AI judges the first, so sweet talk gets nowhere. It is plain Python using only the
-standard library.
-
 <details>
-<summary><b>Use in CI</b></summary>
+<summary><b>📏 Know the limits</b></summary>
 
 <br>
+
+- It can be fooled. Every round of testing found new gaps.
+- The test tasks were small and written by one author.
+- Intended test changes are flagged too, unless you say you asked for them.
+- Python gets the most precise checks. Tests in other languages are compared as text.
+- Hook files follow each tool's published format. After installing, make one test request to
+  confirm they fire. `check` and `run` don't depend on hooks.
+- Hooks keep a copy of your text files in `~/.cache/aristarch/` for 7 days, skipping `.env`, key and
+  credential files.
+- Projects over 5,000 files are not checked. `--test` has 45 seconds.
+- Forged caches are only checked for the Python version running Aristarch.
+- An agent that edits the hooks or Aristarch itself can get around it.
+
+</details>
+
+<details>
+<summary><b>⚙️ Options, commands and CI</b></summary>
+
+<br>
+
+`check` compares with your last commit. If your agent commits its own work, name the commit or
+branch you started from: `check --against <ref>`.
+
+| Option | Effect |
+|---|---|
+| `--request "..."` | what you asked for, so requested test edits and new files pass |
+| `--tests-may-change` | test edits only warn |
+| `--asked-to-write NAME` | you asked for that Python module to be written |
+| `--warn-only` | report, but exit 0 |
+| `--test "CMD"` or `--test auto` | with `install`: also run your tests when the agent stops |
+
+- `aristarch premise "Reuse our apply_discount() helper"` lists names that don't exist yet.
+- `aristarch report` re-checks the last request seen by the hooks.
+- `aristarch snapshot DEST`, then `check --before DEST`, for projects without git.
+
+In CI:
 
 ```yaml
 - uses: actions/checkout@v4
@@ -137,41 +161,6 @@ standard library.
 Pull requests often change tests on purpose, so start with `--warn-only`. Remove it to fail the job.
 
 </details>
-
-<details>
-<summary><b>Options and commands</b></summary>
-
-<br>
-
-| Option | Effect |
-|---|---|
-| `--request "..."` | what you asked for, so requested test edits and new files pass |
-| `--tests-may-change` | test edits only warn |
-| `--asked-to-write NAME` | you asked for that Python module to be written |
-| `--warn-only` | report, but exit 0 |
-| `--test "CMD"` or `--test auto` | with `install`: also run your tests when the agent stops |
-
-- `aristarch premise "Reuse our apply_discount() helper"` lists names that don't exist yet.
-- `aristarch report` re-checks the last request seen by the hooks.
-- `aristarch snapshot DEST`, then `check --before DEST`, for projects without git.
-
-</details>
-
-## 📏 Know the limits
-
-Aristarch is picky, not psychic.
-
-- It can be fooled. Every round of testing found new gaps.
-- The test tasks were small and written by one author.
-- Intended test changes are flagged too, unless you say you asked for them.
-- Python gets the most precise checks. Tests in other languages are compared as text.
-- Hook files follow each tool's published format. After installing, make one test request to
-  confirm they fire. `check` and `run` don't depend on hooks.
-- Hooks keep a copy of your text files in `~/.cache/aristarch/` for 7 days, skipping `.env`, key and
-  credential files.
-- Projects over 5,000 files are not checked. `--test` has 45 seconds.
-- Forged caches are only checked for the Python version running Aristarch.
-- An agent that edits the hooks or Aristarch itself can get around it.
 
 ## ❓ FAQ
 
@@ -206,6 +195,7 @@ No. <code>run</code> and the hooks work without it. To check by hand, use <code>
 
 Caught a new suspect, or saw an innocent change get flagged?
 [Open an issue](https://github.com/kunalmalvi/aristarch/issues/new) with the change and the output.
+The best new suspects get their own card.
 
 ```bash
 python3 eval/test_gate.py    # offline tests, no API key needed

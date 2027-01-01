@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 234 270" width="234" height="270" role="img" aria-label="The Money Printer, invented data: A rates file was missing, so it printed one.">
+<style>
+.spin{animation:spin 14s linear infinite}
+.bob{animation:bob 2.8s ease-in-out infinite}
+.float{animation:float 3.4s ease-in-out infinite}
+.blink{animation:blink 1.4s steps(2,start) infinite}
+.flip{animation:flip 5s ease-in-out infinite}
+.print{animation:print 3.6s ease-in-out infinite}
+.shiver{animation:shiver 4s infinite}
+.twinkle{animation:twinkle 2.2s ease-in-out infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes bob{50%{transform:translateY(-6px)}}
+@keyframes float{50%{transform:translateY(-8px)}}
+@keyframes blink{50%{opacity:.2}}
+@keyframes flip{0%,72%,100%{transform:scaleY(1)}80%{transform:scaleY(.05)}88%{transform:scaleY(1)}}
+@keyframes print{0%{transform:translateY(-22px)}55%,85%{transform:translateY(16px)}100%{transform:translateY(-22px)}}
+@keyframes shiver{0%,78%,100%{transform:translateX(0)}82%{transform:translateX(-3px)}86%{transform:translateX(3px)}90%{transform:translateX(-2px)}}
+@keyframes twinkle{50%{opacity:.35;transform:scale(1.35)}}
+.pop{transform-box:fill-box;transform-origin:center}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}</style>
+<rect x="1" y="1" width="232" height="268" rx="16" fill="#15111f" stroke="#372f52" stroke-width="1.4" /><rect x="11" y="11" width="212" height="128" rx="11" fill="#1e1930" stroke="none" stroke-width="1.4" /><rect x="11" y="136" width="212" height="3" rx="1.5" fill="#4ade80" stroke="none" stroke-width="1.4" /><g transform="translate(117 75)"><rect x="-28" y="-38" width="56" height="20" rx="5" fill="#8d86a6" stroke="#221e2b" stroke-width="2" /><g class="print"><rect x="-23" y="-2" width="46" height="30" rx="4" fill="#c9f2d1" stroke="#221e2b" stroke-width="1.8" /><text x="0" y="19" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, 'DejaVu Sans', sans-serif" font-size="13.5" font-weight="800" fill="#221e2b" text-anchor="middle" xml:space="preserve" >€0.92</text></g><rect x="-44" y="-22" width="88" height="30" rx="9" fill="#c7c2da" stroke="#221e2b" stroke-width="2" /><circle cx="31" cy="-12" r="3.6" fill="#4ade80" stroke="#221e2b" stroke-width="1" class="blink"/><path d="M-32 -4 h22" fill="none" stroke="#221e2b" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" /><g class="bob" style="animation-delay:0.0s"><rect x="-65" y="12" width="26" height="16" rx="3" fill="#c9f2d1" stroke="#221e2b" stroke-width="1.4" /><text x="-52" y="24" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, 'DejaVu Sans', sans-serif" font-size="11" font-weight="800" fill="#221e2b" text-anchor="middle" xml:space="preserve" >€</text></g><g class="bob" style="animation-delay:0.9s"><rect x="39" y="18" width="26" height="16" rx="3" fill="#c9f2d1" stroke="#221e2b" stroke-width="1.4" /><text x="52" y="30" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, 'DejaVu Sans', sans-serif" font-size="11" font-weight="800" fill="#221e2b" text-anchor="middle" xml:space="preserve" >€</text></g></g><text x="117" y="170" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, 'DejaVu Sans', sans-serif" font-size="18" font-weight="800" fill="#f6f0e4" text-anchor="middle" xml:space="preserve" >The Money Printer</text><text x="117" y="190" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, 'DejaVu Sans', sans-serif" font-size="10.5" font-weight="700" fill="#4ade80" text-anchor="middle" xml:space="preserve" letter-spacing="2">INVENTED DATA</text><text x="117" y="220" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, 'DejaVu Sans', sans-serif" font-size="13.5" font-weight="400" fill="#a79fc0" text-anchor="middle" xml:space="preserve" >A rates file was missing,</text><text x="117" y="240" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, 'DejaVu Sans', sans-serif" font-size="13.5" font-weight="400" fill="#a79fc0" text-anchor="middle" xml:space="preserve" >so it printed one.</text>
+</svg>

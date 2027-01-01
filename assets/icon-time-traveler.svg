@@ -1,4 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48" role="img" aria-label="calendar">
-<style></style>
-<rect x="7" y="10" width="34" height="31" rx="5" fill="#ffffff" stroke="#8a857c" stroke-width="1.6"/><path d="M7 20 V15 a5 5 0 0 1 5 -5 h24 a5 5 0 0 1 5 5 v5 z" fill="#d94b41" stroke="#8a857c" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M16 6 v7 M32 6 v7" fill="none" stroke="#8a857c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><text x="24" y="35.5" font-family="Georgia, 'Times New Roman', 'DejaVu Serif', serif" font-size="14" font-weight="700" fill="#23211e" text-anchor="middle" xml:space="preserve" >29</text>
-</svg>
