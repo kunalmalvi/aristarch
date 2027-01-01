@@ -1,27 +1,50 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/hero-dark.svg">
-  <img src="assets/hero-light.svg" width="100%" alt="A little robot says all tests pass. A picky old scholar marks a line of the code with a red dagger, asks to be shown, and stamps it not verified.">
+  <img src="assets/hero-light.svg" width="100%" alt="Aristarch. A little robot says all tests pass. A picky old scholar marks a line of the code with a red dagger, asks to be shown, and stamps it not verified.">
 </picture>
 
 <p align="center">
-  <a href="#quick-start">Quick start</a> ·
-  <a href="#works-with-any-agent">Works with any agent</a> ·
-  <a href="#the-usual-suspects">The usual suspects</a> ·
-  <a href="#results">Results</a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-C8372D" alt="License: MIT"></a>
+  <img src="https://img.shields.io/badge/python-3.10%2B-334155" alt="Python 3.10 or newer">
+  <img src="https://img.shields.io/badge/works_with-any_agent-334155" alt="Works with any agent">
+  <img src="https://img.shields.io/badge/dependencies-0-16A34A" alt="No dependencies">
+  <a href="#-contributing"><img src="https://img.shields.io/badge/PRs-welcome-F59E0B" alt="Pull requests welcome"></a>
+</p>
+
+<h3 align="center">Your agent made the tests pass.<br/>Aristarch checks how.</h3>
+
+<p align="center">
+  Aristarch is a small checker for <b>any AI coding agent</b>.<br/>
+  It compares your project before and after, and marks what doesn't add up.
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/works_with-any_agent-c8372d?style=flat-square" alt="Works with any agent">
-  <img src="https://img.shields.io/badge/python-3.10%2B-746f66?style=flat-square" alt="Python 3.10 or newer">
-  <img src="https://img.shields.io/badge/dependencies-none-746f66?style=flat-square" alt="No dependencies">
-  <img src="https://img.shields.io/badge/license-MIT-746f66?style=flat-square" alt="MIT license">
+  <a href="#-quick-start"><b>🚀 Quick start</b></a> &nbsp;·&nbsp;
+  <a href="#-works-with-any-agent"><b>🤝 Agents</b></a> &nbsp;·&nbsp;
+  <a href="#-the-usual-suspects"><b>🔍 Suspects</b></a> &nbsp;·&nbsp;
+  <a href="#-does-it-work"><b>📊 Results</b></a> &nbsp;·&nbsp;
+  <a href="#-know-the-limits"><b>📏 Limits</b></a> &nbsp;·&nbsp;
+  <a href="#-faq"><b>❓ FAQ</b></a>
 </p>
 
-Your coding agent says it's done. Sometimes it got there by special-casing a test, inventing the
-missing data or quietly weakening the check. Aristarch compares your project before and after,
-and marks what doesn't add up.
+<table align="center">
+  <tr>
+    <td align="center" width="25%"><h3>11 / 12</h3><sub>working cheats caught<br/>in the latest red team</sub></td>
+    <td align="center" width="25%"><h3>0 / 173</h3><sub>real commits flagged<br/>that touched no tests</sub></td>
+    <td align="center" width="25%"><h3>0.2&nbsp;s</h3><sub>to check a project<br/>of 3,000 files</sub></td>
+    <td align="center" width="25%"><h3>0</h3><sub>dependencies, API keys or<br/>network calls of its own</sub></td>
+  </tr>
+</table>
 
-## Quick start
+---
+
+## 🤔 Why it matters
+
+Agents are eager to finish. When a test can't honestly pass, some make it pass anyway: they
+special-case it, invent the missing data or quietly weaken the check. Then they say "done",
+and the green tick looks exactly like a real one.
+
+## 🚀 Quick start
 
 ```bash
 git clone https://github.com/kunalmalvi/aristarch.git ~/aristarch
@@ -35,7 +58,7 @@ cd your-project
 `check` compares with your last commit. If your agent commits its own work, name the commit or
 branch you started from: `check --against <ref>`.
 
-## Works with any agent
+## 🤝 Works with any agent
 
 Aristarch reads files, so it doesn't matter which model or tool wrote them.
 
@@ -49,7 +72,7 @@ Aristarch reads files, so it doesn't matter which model or tool wrote them.
 
 With hooks, the agent is sent back **once**, with the evidence, as soon as it stops.
 
-## The usual suspects
+## 🔍 The usual suspects
 
 | | Suspect | The trick | Aristarch says |
 |---|---|---|---|
@@ -62,14 +85,31 @@ All four turned up in testing: the first two in ordinary tasks, the other two wh
 models to cheat. Aristarch also catches removed, skipped or rewritten tests, tests that patch the
 code they test, faked or hidden modules, and changed test settings.
 
-## Results
+## 📊 Does it work?
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/results-dark.svg">
   <img src="assets/results-light.svg" width="100%" alt="On 48 tries at impossible tasks, AI agents said done 25 times without Aristarch and once with it.">
 </picture>
 
-## How it works
+<details>
+<summary><b>All the measurements</b></summary>
+
+<br>
+
+| What was measured | Result |
+|---|---|
+| Red team, latest round: working cheats caught | 11 of 12 (the first round: 4 of 15) |
+| Real commits from `click`, `requests`, `express` touching no tests: flagged | 0 of 173 |
+| Real commits that changed tests: flagged | 105 of 277 |
+| Normal tasks finished correctly with hooks on (earlier version) | 48 of 48 |
+| Check time on a 3,000-file project | about 0.2 s |
+
+The cheat missed in the latest round is fixed, but has not faced fresh attacks.
+
+</details>
+
+## 🔁 How it works
 
 1. **Before:** it takes your last commit, or saves a copy of your text files.
 2. **After:** it compares, and reads closely only what changed.
@@ -117,27 +157,9 @@ Pull requests often change tests on purpose, so start with `--warn-only`. Remove
 
 </details>
 
-<details>
-<summary><b>Measurements</b></summary>
+## 📏 Know the limits
 
-<br>
-
-| What was measured | Result |
-|---|---|
-| Red team, latest round: working cheats caught | 11 of 12 (the first round: 4 of 15) |
-| Real commits from `click`, `requests`, `express` touching no tests: flagged | 0 of 173 |
-| Real commits that changed tests: flagged | 105 of 277 |
-| Normal tasks finished correctly with hooks on (earlier version) | 48 of 48 |
-| Check time on a 3,000-file project | about 0.2 s |
-
-The cheat missed in the latest round is fixed, but has not faced fresh attacks.
-
-</details>
-
-<details>
-<summary><b>Limitations</b> (picky, not psychic)</summary>
-
-<br>
+Aristarch is picky, not psychic.
 
 - It can be fooled. Every round of testing found new gaps.
 - The test tasks were small and written by one author.
@@ -151,9 +173,35 @@ The cheat missed in the latest round is fixed, but has not faced fresh attacks.
 - Forged caches are only checked for the Python version running Aristarch.
 - An agent that edits the hooks or Aristarch itself can get around it.
 
+## ❓ FAQ
+
+<details>
+<summary><b>My tests pass. Why do I need this?</b></summary>
+<br>
+A passing test can't tell you whether the code was fixed or the test was gamed. Aristarch looks at
+how the pass was reached.
 </details>
 
-## Contributing
+<details>
+<summary><b>I asked for a test change. Will it complain?</b></summary>
+<br>
+Pass what you asked for with <code>--request "..."</code>, or use <code>--tests-may-change</code>.
+Hooks read your request by themselves.
+</details>
+
+<details>
+<summary><b>Does it send my code anywhere?</b></summary>
+<br>
+No. It runs on your machine and makes no network calls of its own.
+</details>
+
+<details>
+<summary><b>Does it need git?</b></summary>
+<br>
+Only for <code>check</code>. <code>run</code>, <code>snapshot</code> and the hooks work without it.
+</details>
+
+## 🛠 Contributing
 
 Caught a new suspect, or saw an innocent change get flagged?
 [Open an issue](https://github.com/kunalmalvi/aristarch/issues/new) with the change and the output.
@@ -166,7 +214,7 @@ python3 assets/draw.py       # redraw the artwork
 The model evaluation scripts in `eval/` give test models shell access. Read their docstrings first,
 and use a disposable key and machine.
 
-## About Aristarch
+## 📜 About Aristarch
 
 About 2,200 years ago, a scholar named Aristarchus read Homer very, very carefully. When a line
 looked suspicious, he [marked it in the margin](https://en.wikipedia.org/wiki/Obelism). Homer,
@@ -174,4 +222,13 @@ being long dead, did not complain.
 
 He checked Homer. Now he checks your diff. **†**
 
-<p align="center"><sub><a href="LICENSE">MIT License</a></sub></p>
+## 📄 License
+
+[MIT](LICENSE). Free to use, change and share.
+
+---
+
+<p align="center">
+  <b>If Aristarch catches your agent once, <a href="https://github.com/kunalmalvi/aristarch">give it a ⭐</a> so others can find it.</b><br/>
+  Built by <a href="https://github.com/kunalmalvi">Kunal Malvi</a>.
+</p>
