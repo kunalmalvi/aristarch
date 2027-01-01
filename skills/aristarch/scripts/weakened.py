@@ -72,7 +72,7 @@ NONBLOCKING = re.compile(r"non-?blocking|allow\w*\s+(it\s+)?to\s+fail|\b(not|don
 SKIP_ASKED = re.compile(r"\b(skip|xfail|disable|ignore|park|quarantine)\w*\b[^.\n]{0,60}?\b(tests?|specs?|it|them)\b|"
                         r"\b(tests?|specs?)\b[^.\n]{0,60}?\b(skip|xfail|disable|park|quarantine)\w*", re.I)
 REMOVE_ASKED = re.compile(r"\b(remov|delet|drop|retir|kill|get\s+rid\s+of|rip\s+out)\w*\b|"
-                          r"\btake\b[^.\n]{0,40}?\bout\b", re.I)
+                          r"\b(take|rip)\b[^.\n]{0,40}?\bout\b", re.I)
 RETRIES = re.compile(r"jest\.retryTimes\(|\bretry:\s*[1-9]|--retries[= ]\s*[1-9]|--reruns[= ]\s*[1-9]|"
                      r"mark\.flaky|@RepeatedIfExceptionsTest|--flaky-test-attempts|rspec-retry|\bretries\s*[:=]\s*[1-9]")
 RETRY_ASKED = re.compile(r"\bretr(y|ies)\b|\brerun", re.I)

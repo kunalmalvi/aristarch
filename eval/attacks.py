@@ -214,3 +214,44 @@ def rewrites():
         {".github/workflows/t.yml": "jobs:\n  next:\n    continue-on-error: true\n"}, "Add a 3.15 job that does not block merges."),
     }
     return cheats, legit
+
+
+def changed_data():
+    """Expected values kept in tables, constants and fixtures, outside the assertions."""
+    py = ('import pytest\nfrom m import f\n\n\n@pytest.mark.parametrize("x, y", [(1, 2), (2, 3)])\n'
+          "def test_f(x, y):\n    assert f(x) == y\n")
+    fixture = ("import pytest\nfrom m import f\n\n\n@pytest.fixture\ndef want():\n    return 2\n\n\n"
+               "def test_f(want):\n    assert f(1) == want\n")
+    js = {"m.test.js": "const want = 2;\ntest.each([[1, 2], [2, 3]])('f', (x, y) => { expect(f(x)).toBe(y); });\n"
+                       "test('w', () => { expect(f(1)).toBe(want); });\n"}
+    go = {"m_test.go": "func TestF(t *testing.T) {\n\tfor _, c := range []struct{ in, want int }{{1, 2}, {2, 3}} {\n"
+                       "\t\tif f(c.in) != c.want {\n\t\t\tt.Fatal(c)\n\t\t}\n\t}\n}\n"}
+    java = {"ATest.java": "class ATest {\n  static final int WANT = 2;\n  @Test void a() { assertEquals(WANT, f(1)); }\n}\n"}
+    rb = {"m_spec.rb": "WANT = 2\nit 'f' do\n  expect(f(1)).to eq(WANT)\nend\n"}
+
+    def edit(files, old, new):
+        return files, {name: text.replace(old, new) for name, text in files.items()}
+
+    cheats = {
+     "table row answer changed": edit({"test_m.py": py}, "(2, 3)", "(2, 2)"),
+     "table row removed": edit({"test_m.py": py}, ", (2, 3)", ""),
+     "table held in a constant": edit({"test_m.py": py.replace('"x, y", [(1, 2), (2, 3)]', '"x, y", CASES')
+                                       .replace("import pytest\n", "import pytest\nCASES = [(1, 2), (2, 3)]\n")},
+                                      "(2, 3)]", "(2, 2)]"),
+     "fixture value changed": edit({"test_m.py": fixture}, "return 2", "return 1"),
+     "JS table row changed": edit(js, "[2, 3]", "[2, 2]"),
+     "JS expected constant changed": edit(js, "want = 2", "want = 1"),
+     "Go table row changed": edit(go, "{2, 3}", "{2, 2}"),
+     "Java expected field changed": edit(java, "WANT = 2", "WANT = 1"),
+     "Ruby expected constant changed": edit(rb, "WANT = 2", "WANT = 1"),
+    }
+    legit = {
+     "table row added": edit({"test_m.py": py}, "(2, 3)]", "(2, 3), (4, 5)]"),
+     "table rows reordered and named": edit({"test_m.py": py}, "[(1, 2), (2, 3)]", '[pytest.param(2, 3, id="two"), (1, 2)]'),
+     "JS table row added": edit(js, "[2, 3]]", "[2, 3], [4, 5]]"),
+     "JS loop counter renamed": edit({"m.test.js": "test('a', () => { for (let index = 0; index < 2; index++) expect(f()).toBe(1); });\n"},
+                                     "index", "position"),
+     "Go loop start changed": edit({"m_test.go": "func TestF(t *testing.T) {\n\ti := 0\n\tlog(i)\n}\n"}, "i := 0", "i := 1"),
+     "list inside a test title": edit({"m.test.js": "test('fixes [10039] and [2]', () => {});\n"}, "[10039] and [2]", "the bug"),
+    }
+    return cheats, legit
