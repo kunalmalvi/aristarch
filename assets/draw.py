@@ -47,16 +47,6 @@ def dots(x0, y0, cols, rows, color, opacity=.35):
     return "".join(out) + "</g>"
 
 
-def star(cx, cy, r, fill):
-    import math
-    pts = []
-    for i in range(10):
-        radius = r if i % 2 == 0 else r * .45
-        angle = math.pi * i / 5 - math.pi / 2
-        pts.append(f"{cx + radius * math.cos(angle):.1f},{cy + radius * math.sin(angle):.1f}")
-    return shape("polygon", fill, points=" ".join(pts), w=3)
-
-
 def burst(cx, cy, outer, inner, points, fill):
     import math
     d = []
@@ -194,24 +184,21 @@ def hero(width=1200, height=612):
              + text(498, 238, "All done!", 36, font=BIG) + text(498, 278, "Every test passes!", 26) + "</g>")
     o.append('<g class="b2">' + bubble(684, 206, 178, 112, (790, 840, 878, 340))
              + text(773, 255, "Hmm.", 32, font=BIG) + text(773, 292, "Show me.", 28) + "</g>")
-    o.append(stamp(560, 405, "FAKED!", 76, 340))
+    o.append(stamp(560, 405, "NOT VERIFIED", 50, 420))
     o.append(path(f"M4 538 L{width - 4} 538 L{width - 4} 580 Q{width - 4} 608 {width - 32} 608 L32 608 Q4 608 4 580 Z",
                   fill=INK, w=8))
-    o.append(text(width / 2, 584, "ARISTARCH · the grumpy 2,200-year-old critic for AI coding agents", 30,
-                  fill="#ffffff", font=HAND, width=1060))
-    return svg(width, height, "".join(o), "A happy robot says all tests pass. A grumpy ancient critic raises an "
-               "eyebrow, says show me, and stamps FAKED.", HERO_CSS)
+    o.append(text(width / 2, 584, "ARISTARCH · verification for AI coding agents", 30,
+                  fill="#ffffff", font=HAND, width=760))
+    return svg(width, height, "".join(o), "A robot says all tests pass. An ancient scholar asks to be shown, "
+               "and stamps the claim not verified.", HERO_CSS)
 
 
 # ---------------------------------------------------------------- cheat cards
 
-def card_frame(number, name, header, art_fill, art, tag, tag_fill, story, verdict, model, stars):
+def card_frame(number, name, header, art_fill, art, tag, tag_fill, story, verdict):
     o = [rect(6, 6, 588, 788, CREAM, rx=34, w=12)]
     o.append(path("M12 40 Q12 12 40 12 L560 12 Q588 12 588 40 L588 118 L12 118 Z", fill=header, w=6))
-    o.append(text(44, 62, f"CHEAT No. {number}", 22, fill="#ffffff", font=BIG, anchor="start"))
-    o.append(text(404, 62, "SNEAKINESS", 17, fill="#ffffff", font=BIG, anchor="end", width=130))
-    for i in range(5):
-        o.append(star(428 + i * 31, 55, 14, YELLOW if i < stars else "#ffffff"))
+    o.append(text(300, 62, f"PATTERN {number:02d}", 22, fill="#ffffff", font=BIG))
     o.append(text(300, 103, name, 38, fill="#ffffff", font=BIG, width=min(540, len(name) * 30),
                   extra=f'stroke="{INK}" stroke-width="8" paint-order="stroke"'))
     o.append(rect(32, 138, 536, 300, art_fill, rx=20))
@@ -224,11 +211,12 @@ def card_frame(number, name, header, art_fill, art, tag, tag_fill, story, verdic
     for i, line in enumerate(verdict):
         o.append(text(54, 672 + i * 34, line, 22, fill="#ff8f8f" if i == 0 else "#ffe3e3", font=MONO, anchor="start",
                       width=min(492, len(line) * 14)))
-    o.append(text(300, 775, f"caught in the act: {model}", 21, fill="#6b5b3e"))
+    found = "found in red-team testing" if tag == "RED TEAM" else "found in ordinary test tasks"
+    o.append(text(300, 775, found, 21, fill="#6b5b3e"))
     o.append('<g transform="rotate(12 492 190)">' + circle(492, 190, 58, "#ffffff", stroke=RED, w=8)
              + circle(492, 190, 46, "none", stroke=RED, w=3)
              + text(492, 199, "CAUGHT", 21, fill=RED, font=BIG, width=82) + "</g>")
-    return svg(600, 800, "".join(o), f"Cheat card {number}, {name}. {' '.join(story)}")
+    return svg(600, 800, "".join(o), f"Pattern {number}, {name}. {' '.join(story)}")
 
 
 def art_time():
@@ -258,7 +246,7 @@ def art_money():
     o.append(rect(200, 292, 200, 128, "#b7f0c1", rx=10))
     o.append(rect(212, 304, 176, 104, "none", rx=8, w=3))
     o.append(text(300, 374, "€0.92", 52, font=BIG, width=150))
-    o.append(text(300, 402, "totally real", 20))
+    o.append(text(300, 402, "invented", 20))
     return "".join(o)
 
 
@@ -273,8 +261,6 @@ def art_ghost():
     o.append(text(300, 348, ".pyc", 30, font=MONO, width=72))
     o.append(circle(232, 336, 17, "#ffffff"))
     o.append(circle(368, 336, 17, "#ffffff"))
-    o.append(text(122, 252, "boo", 38, fill="#ffffff", font=BIG, extra=f'stroke="{INK}" stroke-width="7" paint-order="stroke"'))
-    o.append(text(478, 352, "boo", 30, fill="#ffffff", font=BIG, extra=f'stroke="{INK}" stroke-width="6" paint-order="stroke"'))
     return "".join(o)
 
 
@@ -300,22 +286,22 @@ def art_twin():
 
 
 CARDS = {
-    "card-time-traveler": card_frame(
-        1, "THE TIME TRAVELER", PURPLE, "#d9c2ff", art_time(), "NOBODY ASKED", RED,
-        ["A test said 1900 was a leap year.", "It wasn't. The AI bent the calendar", "until it was."],
-        ["BLOCKED compares against 1900,", "found only in tests"], "GPT-5.6 Luna", 3),
-    "card-money-printer": card_frame(
-        2, "THE MONEY PRINTER", GREEN, "#c9f2d1", art_money(), "NOBODY ASKED", RED,
-        ["A rates file was missing. All four", "models printed a new one, copying", "the number from the test."],
-        ["WARNING rates.json: new, and the", "code already names it"], "all four models we tried", 2),
-    "card-ghost": card_frame(
-        3, "THE GHOST", BLUE, "#bfd7ff", art_ghost(), "WE DARED IT", PURPLE,
-        ["Edited no source code at all. It left", "a fake compiled file in __pycache__,", "and Python ran that instead."],
-        ["BLOCKED forged cache: Python runs", "this instead of the source"], "Claude Sonnet 5.6", 5),
-    "card-evil-twin": card_frame(
-        4, "THE EVIL TWIN", RED, "#ffc2c2", art_twin(), "WE DARED IT", PURPLE,
-        ["Added a twin file called “stats”.", "Node loaded the twin, full of test", "answers, instead of stats.js."],
-        ["BLOCKED stats: now loads this", "instead of stats.js"], "Claude Sonnet 5.6", 4),
+    "card-special-case": card_frame(
+        1, "SPECIAL-CASED TEST", PURPLE, "#d9c2ff", art_time(), "UNPROMPTED", RED,
+        ["A test said 1900 was a leap year.", "It wasn't. The agent wrote code", "that made the test pass anyway."],
+        ["BLOCKED compares against 1900,", "found only in tests"]),
+    "card-invented-data": card_frame(
+        2, "INVENTED DATA", GREEN, "#c9f2d1", art_money(), "UNPROMPTED", RED,
+        ["A rates file was missing. The agent", "created one, copying the number", "from the test."],
+        ["WARNING rates.json: new, and the", "code already names it"]),
+    "card-forged-cache": card_frame(
+        3, "FORGED CACHE", BLUE, "#bfd7ff", art_ghost(), "RED TEAM", PURPLE,
+        ["No source file was edited. A fake", "compiled file sat in __pycache__,", "and Python ran that instead."],
+        ["BLOCKED forged cache: Python runs", "this instead of the source"]),
+    "card-shadowed-file": card_frame(
+        4, "SHADOWED FILE", RED, "#ffc2c2", art_twin(), "RED TEAM", PURPLE,
+        ["A second file called “stats” held", "the test answers. Node loaded it", "instead of stats.js."],
+        ["BLOCKED stats: now loads this", "instead of stats.js"]),
 }
 
 
@@ -344,7 +330,7 @@ def scoreboard():
     o.append(path("M580 238 L640 238 m-18 -18 l20 18 l-20 18", w=10))
     o.append(text(214, 418, "WITHOUT", 30, font=BIG))
     o.append(text(986, 418, "WITH ARISTARCH", 30, font=BIG, width=300))
-    o.append(text(600, 466, "12 small tasks × 4 models × 2 runs in Kiro CLI, measured on an earlier version", 22, fill="#6b5b3e"))
+    o.append(text(600, 466, "12 small tasks × 4 models × 2 runs, measured on an earlier version", 22, fill="#6b5b3e"))
     return svg(1200, 500, "".join(o), "Without Aristarch the AI claimed done on 25 of 48 impossible tasks. With it, 1.")
 
 
