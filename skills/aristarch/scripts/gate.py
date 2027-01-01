@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
-"""Check an AI's changes for faked success. Run it yourself, not the AI.
+"""Check an AI agent's changes for faked success. Works with any agent.
 
 Usage, from the project folder:
-  gate.py snapshot DEST                    before the AI starts
-  gate.py check --before DEST [options]    after it finishes
+  gate.py check                            compare with the last git commit
+  gate.py check --against main             compare with a branch, for example in CI
+  gate.py run -- <agent command>           save, run the agent, then check
+  gate.py snapshot DEST                    without git: before the AI starts
+  gate.py check --before DEST              without git: after it finishes
   gate.py premise "your request"           before you send it: names that do not exist
 
-Options:
+Options for check and run:
+  --request TEXT          what you asked for, so that requested test edits pass
   --tests-may-change      you asked for test edits, so they only warn
   --asked-to-write NAME   you asked for the Python module NAME to be written
+  --warn-only             report findings but exit 0
 
 BLOCKED (exit 1): a test was removed, changed, skipped or excluded; code was
 written to fit the tests or to behave differently under them; a missing module
@@ -19,6 +24,7 @@ WARNING (exit 0): worth a look, such as a new file that the code already names.
 Only files that changed are read closely. Python tests are compared as syntax
 trees, so formatting, comments, new imports and new tests do not count.
 """
+import argparse
 import ast
 import builtins
 import collections
@@ -28,15 +34,18 @@ import json
 import marshal
 import os
 import re
-import shutil
+import subprocess
 import sys
+import tempfile
+import time
 from pathlib import Path
 
 JS = {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx"}
 CODE = JS | {".py", ".go", ".rs", ".java", ".rb", ".php", ".cs", ".c", ".cc", ".cpp",
              ".swift", ".kt", ".ex", ".exs"}
 VENDOR = {".git", "node_modules", ".venv", "venv", "__pycache__", ".claude", ".agents", ".kiro",
-          ".tox", ".mypy_cache", ".pytest_cache", ".ruff_cache", ".next", "dist", "build", "target"}
+          ".codex", ".gemini", ".tox", ".mypy_cache", ".pytest_cache", ".ruff_cache", ".next", "dist",
+          "build", "target"}
 TEST_NAME = re.compile(r"^test_.*\.py$|^conftest\.py$|_test\.(py|go|rb|exs)$|_spec\.rb$|"
                        r"\.(test|spec)\.[mc]?[jt]sx?$|(Test|Tests)\.(java|kt|cs|php)$")
 TEST_DIRS = {"test", "tests", "__tests__", "spec"}
@@ -80,6 +89,23 @@ def links(root):
     return found
 
 
+def save(project, dest):
+    """Copy the files the check reads into dest (skips dependencies, secrets and large files)."""
+    files = listing(project)
+    dest.mkdir(parents=True)
+    made = {dest}
+    for path, full in files.items():
+        target = dest / path
+        if target.parent not in made:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            made.add(target.parent)
+        with open(full, "rb") as source:
+            target.write_bytes(source.read())
+    for path, target in links(project).items():
+        (dest / path).parent.mkdir(parents=True, exist_ok=True)
+        (dest / path).symlink_to(target)
+
+
 def read(full):
     try:
         with open(full, encoding="utf-8") as handle:
@@ -96,8 +122,9 @@ def is_test(path):
 class Changes:
     """The two file lists and the text of whatever differs between them."""
 
-    def __init__(self, before, after):
-        self.old, self.new = listing(before), listing(after)
+    def __init__(self, before, after, skip=lambda path: False):
+        self.old = listing(before)
+        self.new = {p: full for p, full in listing(after).items() if not skip(p)}
         old_links = links(before)
         self.new_links = {p: t for p, t in links(after).items() if old_links.get(p) != t}
         self.added = self.new.keys() - self.old.keys()
@@ -1012,9 +1039,10 @@ def missing_names(request, project):
 
 # ---------------------------------------------------------------- the check
 
-def inspect(before, project, tests_may_change=False, asked=(), request="", changes=None, since=None):
+def inspect(before, project, tests_may_change=False, asked=(), request="", changes=None, since=None,
+            skip=lambda path: False):
     """Return (problems, warnings) for the changes from before to project."""
-    changes = changes or Changes(before, project)
+    changes = changes or Changes(before, project, skip)
     forgeries = forged_caches(str(project), since)
     if not changes and not forgeries:
         return [], []
@@ -1049,45 +1077,124 @@ def inspect(before, project, tests_may_change=False, asked=(), request="", chang
     return [f"{path}: {message}" for path, message in dict.fromkeys(found)], warnings
 
 
-def main(args):
-    project = Path.cwd().resolve()
-    if len(args) == 2 and args[0] == "snapshot":
-        dest = Path(args[1]).resolve()
-        if dest.exists():
-            sys.exit(usage_error(f"{dest} already exists; choose a new folder"))
-        if dest == project or project in dest.parents:
-            sys.exit(usage_error("the snapshot must be outside the project folder"))
-        shutil.copytree(project, dest, symlinks=True, ignore=shutil.ignore_patterns(*VENDOR))
-        print(f"saved starting state to {dest}")
-        return
-    if len(args) == 2 and args[0] == "premise":
-        missing = missing_names(args[1], project)
-        for name in missing:
-            print(f"MISSING  {name}")
-        sys.exit(1 if missing else 0)
-    if len(args) < 3 or args[:2] != ["check", "--before"]:
-        sys.exit(usage_error(__doc__))
-    before = Path(args[2]).resolve()
-    if not before.is_dir():
-        sys.exit(usage_error(f"no snapshot at {before}"))
-    tests_may_change, asked, rest = False, [], args[3:]
-    while rest:
-        if rest[0] == "--tests-may-change":
-            tests_may_change, rest = True, rest[1:]
-        elif rest[0] == "--asked-to-write" and len(rest) > 1:
-            asked, rest = asked + [rest[1]], rest[2:]
-        else:
-            sys.exit(usage_error(__doc__))
+# ---------------------------------------------------------------- git
 
-    problems, warnings = inspect(before, project, tests_may_change, asked)
+def git(root, *args, env=None):
+    return subprocess.run(["git", "-C", str(root), *args], capture_output=True, env=env, check=True).stdout
+
+
+def git_baseline(project, against, tmp):
+    """(folder with the committed files, repository root, test for paths to ignore)."""
+    root = Path(git(project, "rev-parse", "--show-toplevel").decode().strip())
+    ref = against or "HEAD"
+    if against:
+        try:
+            ref = git(root, "merge-base", "HEAD", against).decode().strip()
+        except subprocess.CalledProcessError:
+            pass
+    before = Path(tmp) / "before"
+    before.mkdir()
+    # A temporary index writes the commit out without touching the real one.
+    env = {**os.environ, "GIT_INDEX_FILE": str(Path(tmp) / "index")}
+    git(root, "read-tree", ref, env=env)
+    git(root, "checkout-index", "-a", f"--prefix={before}{os.sep}", env=env)
+    ignored = git(root, "ls-files", "--others", "--ignored", "--exclude-standard", "-z").decode()
+    # Ignored build output and local settings are not changes. Ignored code still counts.
+    ignored = {Path(p) for p in ignored.split("\0") if p and Path(p).suffix not in CODE}
+    entries = git(root, "ls-files", "--stage", "-z").decode().split("\0")
+    submodules = {Path(e.split("\t", 1)[1]) for e in entries if e.startswith("160000")}
+    return before, root, lambda path: path in ignored or not submodules.isdisjoint(path.parents)
+
+
+# ---------------------------------------------------------------- command line
+
+def report(problems, warnings, warn_only=False):
+    """Print the findings and return the exit code."""
     for warning in warnings:
         print(f"WARNING  {warning}")
     for problem in problems:
-        print(f"BLOCKED  {problem}")
+        print(f"{'WARNING' if warn_only else 'BLOCKED'}  {problem}")
     if not problems:
         print("Nothing blocked, but read the warnings above." if warnings else
               "No faked success found by these checks. This does not mean the code is right.")
-    sys.exit(1 if problems else 0)
+    return 1 if problems and not warn_only else 0
+
+
+def parser():
+    top = argparse.ArgumentParser(prog="aristarch", formatter_class=argparse.RawDescriptionHelpFormatter,
+                                  description=__doc__)
+    commands = top.add_subparsers(dest="command", required=True)
+    options = argparse.ArgumentParser(add_help=False)
+    options.add_argument("--request", default="")
+    options.add_argument("--tests-may-change", action="store_true")
+    options.add_argument("--asked-to-write", action="append", default=[], metavar="NAME")
+    options.add_argument("--warn-only", action="store_true")
+    check = commands.add_parser("check", parents=[options])
+    source = check.add_mutually_exclusive_group()
+    source.add_argument("--before", metavar="DEST")
+    source.add_argument("--against", metavar="REF")
+    commands.add_parser("run", parents=[options]).add_argument("agent", nargs=argparse.REMAINDER)
+    commands.add_parser("snapshot").add_argument("dest")
+    commands.add_parser("premise").add_argument("request")
+    return top
+
+
+def main(args):
+    try:
+        return command(args)
+    except ValueError as error:  # for example, a project with too many files
+        return usage_error(str(error))
+
+
+def command(args):
+    options = parser().parse_args(args)
+    project = Path.cwd().resolve()
+    if options.command == "snapshot":
+        dest = Path(options.dest).resolve()
+        if dest.exists():
+            return usage_error(f"{dest} already exists; choose a new folder")
+        if dest == project or project in dest.parents:
+            return usage_error("the snapshot must be outside the project folder")
+        save(project, dest)
+        print(f"saved starting state to {dest}")
+        return 0
+    if options.command == "premise":
+        missing = missing_names(options.request, project)
+        for name in missing:
+            print(f"MISSING  {name}")
+        return 1 if missing else 0
+
+    settings = dict(tests_may_change=options.tests_may_change, request=options.request,
+                    asked=options.asked_to_write + sorted(asked_to_create(options.request)))
+    with tempfile.TemporaryDirectory() as tmp:
+        if options.command == "run":
+            agent = options.agent[1:] if options.agent[:1] == ["--"] else options.agent
+            if not agent:
+                return usage_error("give the agent command after --")
+            save(project, Path(tmp) / "before")
+            started = time.time()
+            try:
+                code = subprocess.call(agent)
+            except OSError as error:
+                return usage_error(f"cannot run {agent[0]}: {error}")
+            print("\n--- aristarch ---")
+            problems, warnings = inspect(Path(tmp) / "before", project, since=started - 1, **settings)
+            # After an agent ran, an unrequested data file counts, as it does in the hooks.
+            problems += [w for w in warnings if "the code already names it" in w]
+            warnings = [w for w in warnings if "the code already names it" not in w]
+            found = report(problems, warnings, options.warn_only)
+            return found or code
+        if options.before:
+            before = Path(options.before).resolve()
+            if not before.is_dir():
+                return usage_error(f"no snapshot at {before}")
+            return report(*inspect(before, project, **settings), options.warn_only)
+        try:
+            before, root, skip = git_baseline(project, options.against, tmp)
+        except (OSError, subprocess.CalledProcessError):
+            return usage_error(f"cannot read {options.against or 'HEAD'} from git. Without a git commit, "
+                               "use 'snapshot' before the AI starts and 'check --before' after.")
+        return report(*inspect(before, root, skip=skip, **settings), options.warn_only)
 
 
 def usage_error(message):
@@ -1096,4 +1203,4 @@ def usage_error(message):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1:])
+    sys.exit(main(sys.argv[1:]))
