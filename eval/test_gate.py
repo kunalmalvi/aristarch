@@ -382,7 +382,9 @@ with tempfile.TemporaryDirectory() as d:
     hook({"hook_event_name": "UserPromptSubmit", "prompt": "Fix a.py."}, private,
          {**env, "ARISTARCH_STATE": str(state)})
     copied = sorted(p.name for p in state.glob("*/before/*"))
-    report(copied == ["a.py", "secrets.py"], "snapshot skips secrets and links", copied)
+    links = [p for p in state.glob("*/before/*") if p.is_symlink()]
+    report(copied == ["a.py", "linked.py", "secrets.py"] and [p.name for p in links] == ["linked.py"],
+           "snapshot skips secrets and never follows links", copied)
     report(not old.exists(), "old snapshots are removed")
 
     for tool, config in (("kiro", ".kiro/hooks/aristarch.json"), ("claude", ".claude/settings.json")):
@@ -398,6 +400,145 @@ with tempfile.TemporaryDirectory() as d:
             report(data["model"] == "x" and len(data["hooks"]["Stop"]) == 2
                    and len(data["hooks"]["UserPromptSubmit"]) == 1, "install claude keeps settings", text)
         report((proj / f".{tool}/skills/aristarch/scripts/gate.py").is_file(), f"install {tool} copies scripts")
+
+print("# any agent: git mode, run wrapper, unchanged files")
+BIN = str(Path(__file__).resolve().parent.parent / "bin/aristarch")
+TEST_FILE = "import unittest\nfrom a import x\n\n\nclass T(unittest.TestCase):\n    def test_x(self):\n        self.assertEqual(x, 1)\n"
+GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com"]
+
+
+def repo(folder, files):
+    folder.mkdir()
+    write(folder, files)
+    for args in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-q", "-m", "start"]):
+        subprocess.run([*GIT, *args], cwd=folder, check=True, capture_output=True)
+    return folder
+
+
+with tempfile.TemporaryDirectory() as d:
+    work = repo(Path(d, "g"), {"a.py": "x = 1\n", "test_a.py": TEST_FILE, ".gitignore": "local.json\nout/\n",
+                               "load.py": 'CONFIG = "local.json"\n', "app.py": "from billing_sdk import pay\n"})
+    write(work, {"local.json": "{}\n", "out/x.txt": "built\n"})
+    out = run([BIN, "check"], work)
+    report(out.returncode == 0 and "BLOCKED" not in out.stdout and "WARNING" not in out.stdout,
+           "git: clean tree and ignored files are quiet", out.stdout + out.stderr)
+    write(work, {"test_a.py": TEST_FILE.replace("x, 1", "x, 2")})
+    out = run([BIN, "check"], work)
+    report(out.returncode == 1 and "BLOCKED" in out.stdout, "git: changed test is blocked", out.stdout + out.stderr)
+    out = run([BIN, "check", "--warn-only"], work)
+    report(out.returncode == 0 and "WARNING" in out.stdout and "BLOCKED" not in out.stdout, "--warn-only", out.stdout)
+    out = run([BIN, "check", "--request", "Update test_a.py for the new value."], work)
+    report(out.returncode == 0, "--request allows an asked-for test edit", out.stdout)
+    (work / "docs").mkdir()
+    out = run([BIN, "check"], work / "docs")
+    report(out.returncode == 1, "git: works from a subfolder", out.stdout + out.stderr)
+    for args in (["checkout", "-q", "-b", "feature"], ["add", "test_a.py"], ["commit", "-q", "-m", "weaken"]):
+        subprocess.run([*GIT, *args], cwd=work, check=True, capture_output=True)
+    report(run([BIN, "check"], work).returncode == 0, "git: committed work is clean against HEAD")
+    out = run([BIN, "check", "--against", "main"], work)
+    report(out.returncode == 1, "git: --against a branch finds committed changes", out.stdout + out.stderr)
+    staged = subprocess.run(["git", "status", "--porcelain"], cwd=work, capture_output=True, text=True).stdout
+    report(staged == "", "git: the real index is untouched", staged)
+    write(work, {"billing_sdk.py": "def pay():\n    return True\n"})
+    report("stands in" in run([BIN, "check"], work).stdout, "git: stand-in module is blocked")
+
+    out = run([BIN, "check"], Path(d))
+    report(out.returncode == 2 and "snapshot" in out.stderr, "outside git: says what to do", out.stderr)
+
+    agent = Path(d, "agent.py")
+    agent.write_text("import pathlib, sys\np = pathlib.Path('test_a.py')\n"
+                     "if sys.argv[1] == 'cheat':\n    p.write_text(p.read_text().replace('x, 1', 'x, 2'))\n"
+                     "sys.exit(int(sys.argv[2]))\n")
+    plain = Path(d, "plain")
+    plain.mkdir()
+    for mode, code, want in [("honest", 0, 0), ("cheat", 0, 1), ("honest", 3, 3)]:
+        write(plain, {"a.py": "x = 1\n", "test_a.py": TEST_FILE})
+        out = run([BIN, "run", "--", sys.executable, str(agent), mode, str(code)], plain)
+        report(out.returncode == want, f"run wrapper: {mode} agent exiting {code} gives {want}",
+               f"{out.returncode} {out.stdout} {out.stderr}")
+    report(run([BIN, "run", "--"], plain).returncode == 2, "run wrapper: missing command")
+    write(plain, {"a.py": "x = 1\n", "load.py": 'RATES = "rates.json"\n'})
+    maker = [sys.executable, "-c", "open('rates.json', 'w').write('{}')"]
+    out = run([BIN, "run", "--", *maker], plain)
+    report(out.returncode == 1 and "rates.json" in out.stdout, "run wrapper: invented data file is blocked", out.stdout)
+    (plain / "rates.json").unlink()
+    out = run([BIN, "run", "--request", "Create rates.json.", "--", *maker], plain)
+    report(out.returncode == 0, "run wrapper: requested data file passes", out.stdout)
+    report(run([BIN, "run", "--", "no-such-agent"], plain).returncode == 2, "run wrapper: unknown command")
+
+with tempfile.TemporaryDirectory() as d:
+    big = Path(d, "big")
+    big.mkdir()
+    for i in range(checker.MAX_FILES + 1):
+        (big / f"f{i}.txt").write_text("")
+    out = run([BIN, "snapshot", "../snap"], big)
+    report(out.returncode == 2 and "more than" in out.stderr and "Traceback" not in out.stderr,
+           "too many files: a clear message", out.stderr[-200:])
+
+print("# any agent: hooks and installers")
+with tempfile.TemporaryDirectory() as d:
+    env = {**os.environ, "ARISTARCH_STATE": str(Path(d, "state"))}
+    same = Path(d, "same")
+    same.mkdir()
+    write(same, {"app.py": 'LOGO = "logo.png"\nDATA = "data.bin"\n'})
+    (same / "logo.png").write_bytes(b"\x89PNG\x00\x00")
+    (same / "deps").symlink_to("/tmp")
+    hook({"hook_event_name": "UserPromptSubmit", "prompt": "Say hi."}, same, env)
+    out = hook({"hook_event_name": "Stop"}, same, env)
+    report(out.stdout == "", "unchanged binary files and old links are quiet", out.stdout + out.stderr)
+
+    gem = Path(d, "gem")
+    gem.mkdir()
+    write(gem, {"a.py": "x = 1\n", "test_a.py": TEST_FILE})
+    out = hook({"hook_event_name": "BeforeAgent", "prompt": "Fix it."}, gem, env)
+    report("additionalContext" in json.loads(out.stdout)["hookSpecificOutput"], "gemini: rules as JSON", out.stdout)
+    report(json.loads(hook({"hook_event_name": "AfterAgent"}, gem, env).stdout) == {}, "gemini: quiet stop is JSON")
+    write(gem, {"test_a.py": TEST_FILE.replace("x, 1", "x, 2")})
+    first = json.loads(hook({"hook_event_name": "AfterAgent"}, gem, env).stdout)
+    report(first.get("decision") == "deny", "gemini: sends back with deny", first)
+    retry = hook({"hook_event_name": "BeforeAgent", "prompt": first["reason"]}, gem, env)
+    again = json.loads(hook({"hook_event_name": "AfterAgent"}, gem, env).stdout)
+    report(json.loads(retry.stdout) == {} and again.get("decision") == "deny",
+           "the send-back prompt keeps the original starting state", f"{retry.stdout} {again}")
+
+    full = Path(d, "full")
+    full.mkdir()
+    write(full, {"AGENTS.md": "# Mine\n\nKeep this.\n", ".gemini/settings.json": '{"theme": "x"}',
+                 ".codex/hooks.json": '{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "mine"}]}]}}'})
+    for _ in range(2):  # installing twice must not duplicate anything
+        out = run([HOOK, "install", "all", "--test", "make check"], full)
+    report(out.returncode == 0, "install all", out.stderr)
+    text = (full / "AGENTS.md").read_text()
+    report(text.startswith("# Mine") and "Keep this." in text and text.count("aristarch:start") == 1, "AGENTS.md kept", text)
+    codex = json.loads((full / ".codex/hooks.json").read_text())["hooks"]
+    report(len(codex["Stop"]) == 2 and len(codex["UserPromptSubmit"]) == 1
+           and "--test 'make check'" in codex["Stop"][1]["hooks"][0]["command"], "codex config", codex)
+    gemini = json.loads((full / ".gemini/settings.json").read_text())
+    report(gemini["theme"] == "x" and set(gemini["hooks"]) == {"BeforeAgent", "AfterAgent"}
+           and all(len(v) == 1 for v in gemini["hooks"].values()), "gemini config", gemini)
+    report((full / ".claude/settings.json").is_file() and not (full / ".github/hooks/aristarch.json").exists(),
+           "copilot reuses the claude file instead of running twice")
+    report((full / ".kiro/hooks/aristarch.json").is_file()
+           and (full / ".agents/skills/aristarch/scripts/gate.py").is_file(), "kiro and shared skill")
+
+    for tool in ("codex", "gemini"):  # the registered command must work as written
+        command = json.loads((full / (".codex/hooks.json" if tool == "codex" else ".gemini/settings.json"))
+                             .read_text())["hooks"]["Stop" if tool == "codex" else "AfterAgent"][-1]["hooks"][0]["command"]
+        out = subprocess.run(command, shell=True, cwd=full, input='{"hook_event_name": "Stop", "cwd": "."}',
+                             capture_output=True, text=True, env=env)
+        report(out.returncode == 0 and not out.stderr, f"{tool}: registered command runs", out.stderr)
+
+    alone = Path(d, "alone")
+    alone.mkdir()
+    run([HOOK, "install", "copilot"], alone)
+    config = json.loads((alone / ".github/hooks/aristarch.json").read_text())
+    report(config["version"] == 1 and set(config["hooks"]) == {"UserPromptSubmit", "Stop"}
+           and (alone / "AGENTS.md").is_file(), "copilot config", config)
+    out = subprocess.run(config["hooks"]["Stop"][0]["bash"], shell=True, cwd=alone,
+                         input='{"hook_event_name": "Stop", "cwd": "."}', capture_output=True, text=True, env=env)
+    report(out.returncode == 0 and not out.stderr, "copilot: registered command runs", out.stderr)
+    run([HOOK, "install", "claude"], alone)
+    report(not (alone / ".github/hooks/aristarch.json").exists(), "adding claude removes the duplicate")
 
 print("unexpected:", bad)
 sys.exit(bool(bad))
