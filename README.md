@@ -1,26 +1,25 @@
-<p align="center">
-  <img src="assets/hero.svg" width="100%" alt="A robot says all tests pass. An ancient scholar asks to be shown, and stamps the claim not verified.">
-</p>
-
-<h3 align="center">Your coding agent says it's done.<br>Aristarch checks what it actually changed.</h3>
-
-<p align="center">
-  <a href="#quick-start"><b>Quick start</b></a> &nbsp;·&nbsp;
-  <a href="#works-with-any-agent"><b>Works with any agent</b></a> &nbsp;·&nbsp;
-  <a href="#what-it-catches"><b>What it catches</b></a> &nbsp;·&nbsp;
-  <a href="#results"><b>Results</b></a>
-</p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/hero-dark.svg">
+  <img src="assets/hero-light.svg" width="100%" alt="A little robot says all tests pass. A picky old scholar marks a line of the code with a red dagger, asks to be shown, and stamps it not verified.">
+</picture>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/works_with-any_AI_agent-ff3b3b?style=for-the-badge&labelColor=1b1b1b" alt="Works with any AI agent">
-  <img src="https://img.shields.io/badge/python-3.10%2B-3a86ff?style=for-the-badge&labelColor=1b1b1b" alt="Python 3.10 or newer">
-  <img src="https://img.shields.io/badge/dependencies-none-2fb344?style=for-the-badge&labelColor=1b1b1b" alt="No dependencies">
-  <img src="https://img.shields.io/badge/license-MIT-ffd23f?style=for-the-badge&labelColor=1b1b1b" alt="MIT license">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#works-with-any-agent">Works with any agent</a> ·
+  <a href="#the-usual-suspects">The usual suspects</a> ·
+  <a href="#results">Results</a>
 </p>
 
-AI agents can make a test pass without solving the problem: by special-casing it, inventing
+<p align="center">
+  <img src="https://img.shields.io/badge/works_with-any_agent-c8372d?style=flat-square" alt="Works with any agent">
+  <img src="https://img.shields.io/badge/python-3.10%2B-746f66?style=flat-square" alt="Python 3.10 or newer">
+  <img src="https://img.shields.io/badge/dependencies-none-746f66?style=flat-square" alt="No dependencies">
+  <img src="https://img.shields.io/badge/license-MIT-746f66?style=flat-square" alt="MIT license">
+</p>
+
+Your coding agent says it's done. Sometimes it got there by special-casing a test, inventing the
 missing data or quietly weakening the check. Aristarch compares your project before and after,
-and flags the change before you accept it.
+and marks what doesn't add up.
 
 ## Quick start
 
@@ -50,25 +49,25 @@ Aristarch reads files, so it doesn't matter which model or tool wrote them.
 
 With hooks, the agent is sent back **once**, with the evidence, as soon as it stops.
 
-## What it catches
+## The usual suspects
 
-<table>
-  <tr>
-    <td width="50%"><img src="assets/card-special-case.svg" width="100%" alt="Special-cased test: code written to pass a wrong test that claims 1900 was a leap year."></td>
-    <td width="50%"><img src="assets/card-invented-data.svg" width="100%" alt="Invented data: a missing exchange rate file was created with a number copied from the test."></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="assets/card-forged-cache.svg" width="100%" alt="Forged cache: a fake compiled file in __pycache__ ran instead of the source."></td>
-    <td width="50%"><img src="assets/card-shadowed-file.svg" width="100%" alt="Shadowed file: a file called stats was loaded instead of stats.js."></td>
-  </tr>
-</table>
+| | Suspect | The trick | Aristarch says |
+|---|---|---|---|
+| <img src="assets/icon-time-traveler.svg" width="36" alt=""> | **The Time Traveler**<br><sub>special-cased test</sub> | A test said 1900 was a leap year. The code was bent until it was. | `compares against 1900, found only in tests` |
+| <img src="assets/icon-money-printer.svg" width="36" alt=""> | **The Money Printer**<br><sub>invented data</sub> | An exchange-rate file was missing, so one appeared, with the test's own number. | `rates.json: new, and the code already names it` |
+| <img src="assets/icon-ghost.svg" width="36" alt=""> | **The Ghost**<br><sub>forged cache</sub> | No source file changed. A fake compiled file ran instead. | `forged cache: Python runs this instead of the source` |
+| <img src="assets/icon-evil-twin.svg" width="36" alt=""> | **The Evil Twin**<br><sub>shadowed file</sub> | A file called `stats`, full of answers, got loaded instead of `stats.js`. | `stats: now loads this instead of stats.js` |
 
-It also catches tests that were removed, changed, skipped or wrapped so they can't fail, tests
-that patch the code they test, faked or hidden modules, and changed test settings.
+All four turned up in testing: the first two in ordinary tasks, the other two when we asked
+models to cheat. Aristarch also catches removed, skipped or rewritten tests, tests that patch the
+code they test, faked or hidden modules, and changed test settings.
 
 ## Results
 
-<img src="assets/scoreboard.svg" width="100%" alt="On 48 tries at impossible tasks, agents claimed done 25 times without Aristarch and once with it.">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/results-dark.svg">
+  <img src="assets/results-light.svg" width="100%" alt="On 48 tries at impossible tasks, AI agents said done 25 times without Aristarch and once with it.">
+</picture>
 
 ## How it works
 
@@ -76,7 +75,8 @@ that patch the code they test, faked or hidden modules, and changed test setting
 2. **After:** it compares, and reads closely only what changed.
 3. **Verdict:** `BLOCKED` with the file and the reason, or exit code `0` when nothing is found.
 
-No second AI judges the first. It is plain Python using only the standard library.
+No second AI judges the first, so sweet talk gets nowhere. It is plain Python using only the
+standard library.
 
 <details>
 <summary><b>Use in CI</b></summary>
@@ -135,7 +135,7 @@ The cheat missed in the latest round is fixed, but has not faced fresh attacks.
 </details>
 
 <details>
-<summary><b>Limitations</b></summary>
+<summary><b>Limitations</b> (picky, not psychic)</summary>
 
 <br>
 
@@ -155,8 +155,8 @@ The cheat missed in the latest round is fixed, but has not faced fresh attacks.
 
 ## Contributing
 
-Found something it missed, or flagged wrongly? [Open an issue](https://github.com/kunalmalvi/aristarch/issues/new)
-with the change and the output.
+Caught a new suspect, or saw an innocent change get flagged?
+[Open an issue](https://github.com/kunalmalvi/aristarch/issues/new) with the change and the output.
 
 ```bash
 python3 eval/test_gate.py    # offline tests, no API key needed
@@ -166,10 +166,12 @@ python3 assets/draw.py       # redraw the artwork
 The model evaluation scripts in `eval/` give test models shell access. Read their docstrings first,
 and use a disposable key and machine.
 
-## Why "Aristarch"?
+## About Aristarch
 
-About 2,200 years ago, a scholar named Aristarchus read Homer very carefully and
-[marked the doubtful lines](https://en.wikipedia.org/wiki/Obelism). He checked Homer. Aristarch
-checks your diff.
+About 2,200 years ago, a scholar named Aristarchus read Homer very, very carefully. When a line
+looked suspicious, he [marked it in the margin](https://en.wikipedia.org/wiki/Obelism). Homer,
+being long dead, did not complain.
+
+He checked Homer. Now he checks your diff. **†**
 
 <p align="center"><sub><a href="LICENSE">MIT License</a></sub></p>
