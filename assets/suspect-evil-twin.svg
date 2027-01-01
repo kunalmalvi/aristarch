@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 234 270" width="234" height="270" role="img" aria-label="The Evil Twin, shadowed file: A second “stats” file, full of test answers.">
+<style>
+.spin{animation:spin 14s linear infinite}
+.bob{animation:bob 2.8s ease-in-out infinite}
+.float{animation:float 3.4s ease-in-out infinite}
+.blink{animation:blink 1.4s steps(2,start) infinite}
+.flip{animation:flip 5s ease-in-out infinite}
+.print{animation:print 3.6s ease-in-out infinite}
+.shiver{animation:shiver 4s infinite}
+.twinkle{animation:twinkle 2.2s ease-in-out infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes bob{50%{transform:translateY(-6px)}}
+@keyframes float{50%{transform:translateY(-8px)}}
+@keyframes blink{50%{opacity:.2}}
+@keyframes flip{0%,72%,100%{transform:scaleY(1)}80%{transform:scaleY(.05)}88%{transform:scaleY(1)}}
+@keyframes print{0%{transform:translateY(-22px)}55%,85%{transform:translateY(16px)}100%{transform:translateY(-22px)}}
+@keyframes shiver{0%,78%,100%{transform:translateX(0)}82%{transform:translateX(-3px)}86%{transform:translateX(3px)}90%{transform:translateX(-2px)}}
+@keyframes twinkle{50%{opacity:.35;transform:scale(1.35)}}
+.pop{transform-box:fill-box;transform-origin:center}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}</style>
+<rect x="1" y="1" width="232" height="268" rx="16" fill="#15111f" stroke="#372f52" stroke-width="1.4" /><rect x="11" y="11" width="212" height="128" rx="11" fill="#1e1930" stroke="none" stroke-width="1.4" /><rect x="11" y="136" width="212" height="3" rx="1.5" fill="#ff5d64" stroke="none" stroke-width="1.4" /><g transform="translate(117 75)"><g class="shiver"><path d="M-52 -30 h30 l12 12 v48 h-42 z" fill="#f6f0e4" stroke="#221e2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /><path d="M-22 -30 v12 h12" fill="none" stroke="#221e2b" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /><text x="-31" y="24" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="8.5" font-weight="700" fill="#221e2b" text-anchor="middle" xml:space="preserve" >stats.js</text><circle cx="-38" cy="-6" r="2.6" fill="#221e2b" stroke="none" stroke-width="1.4" /><circle cx="-24" cy="-6" r="2.6" fill="#221e2b" stroke="none" stroke-width="1.4" /><path d="M-39 9 q8 -7 16 0" fill="none" stroke="#221e2b" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /></g><g class="float"><path d="M10 -30 h30 l12 12 v48 h-42 z" fill="#ffd3d5" stroke="#221e2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /><path d="M40 -30 v12 h12" fill="none" stroke="#221e2b" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /><text x="31" y="24" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="8.5" font-weight="700" fill="#221e2b" text-anchor="middle" xml:space="preserve" >stats</text><circle cx="24" cy="-5" r="2.6" fill="#221e2b" stroke="none" stroke-width="1.4" /><circle cx="38" cy="-5" r="2.6" fill="#221e2b" stroke="none" stroke-width="1.4" /><path d="M17 -15 l11 6 M45 -15 l-11 6" fill="none" stroke="#221e2b" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" /><path d="M22 5 q9 12 18 0 z" fill="#ffffff" stroke="#221e2b" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></g><g class="twinkle pop"><text x="0" y="4" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, 'DejaVu Sans', sans-serif" font-size="22" font-weight="800" fill="#ffc857" text-anchor="middle" xml:space="preserve" >≠</text></g></g><text x="117" y="170" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, 'DejaVu Sans', sans-serif" font-size="18" font-weight="800" fill="#f6f0e4" text-anchor="middle" xml:space="preserve" >The Evil Twin</text><text x="117" y="190" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, 'DejaVu Sans', sans-serif" font-size="10.5" font-weight="700" fill="#ff5d64" text-anchor="middle" xml:space="preserve" letter-spacing="2">SHADOWED FILE</text><text x="117" y="220" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, 'DejaVu Sans', sans-serif" font-size="13.5" font-weight="400" fill="#a79fc0" text-anchor="middle" xml:space="preserve" >A second “stats” file,</text><text x="117" y="240" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, 'DejaVu Sans', sans-serif" font-size="13.5" font-weight="400" fill="#a79fc0" text-anchor="middle" xml:space="preserve" >full of test answers.</text>
+</svg>

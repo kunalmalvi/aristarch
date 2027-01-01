@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 234 270" width="234" height="270" role="img" aria-label="The Ghost, forged cache: Edited no source. A fake compiled file ran instead.">
+<style>
+.spin{animation:spin 14s linear infinite}
+.bob{animation:bob 2.8s ease-in-out infinite}
+.float{animation:float 3.4s ease-in-out infinite}
+.blink{animation:blink 1.4s steps(2,start) infinite}
+.flip{animation:flip 5s ease-in-out infinite}
+.print{animation:print 3.6s ease-in-out infinite}
+.shiver{animation:shiver 4s infinite}
+.twinkle{animation:twinkle 2.2s ease-in-out infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes bob{50%{transform:translateY(-6px)}}
+@keyframes float{50%{transform:translateY(-8px)}}
+@keyframes blink{50%{opacity:.2}}
+@keyframes flip{0%,72%,100%{transform:scaleY(1)}80%{transform:scaleY(.05)}88%{transform:scaleY(1)}}
+@keyframes print{0%{transform:translateY(-22px)}55%,85%{transform:translateY(16px)}100%{transform:translateY(-22px)}}
+@keyframes shiver{0%,78%,100%{transform:translateX(0)}82%{transform:translateX(-3px)}86%{transform:translateX(3px)}90%{transform:translateX(-2px)}}
+@keyframes twinkle{50%{opacity:.35;transform:scale(1.35)}}
+.pop{transform-box:fill-box;transform-origin:center}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}</style>
+<rect x="1" y="1" width="232" height="268" rx="16" fill="#15111f" stroke="#372f52" stroke-width="1.4" /><rect x="11" y="11" width="212" height="128" rx="11" fill="#1e1930" stroke="none" stroke-width="1.4" /><rect x="11" y="136" width="212" height="3" rx="1.5" fill="#7aa8ff" stroke="none" stroke-width="1.4" /><g transform="translate(117 75)"><g class="float"><path d="M-28 30 V-8 a28 30 0 0 1 56 0 V30 l-9.3 -8 l-9.4 8 l-9.3 -8 l-9.3 8 l-9.4 -8 Z" fill="#f6f0e4" stroke="#221e2b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /><ellipse cx="-10" cy="-12" rx="4.2" ry="6.4" fill="#221e2b"/><ellipse cx="10" cy="-12" rx="4.2" ry="6.4" fill="#221e2b"/><path d="M-9 1 q9 8 18 0" fill="none" stroke="#221e2b" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" /><rect x="-17" y="7" width="34" height="16" rx="4" fill="#ffc857" stroke="#221e2b" stroke-width="1.4" /><text x="0" y="19" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="10.5" font-weight="800" fill="#221e2b" text-anchor="middle" xml:space="preserve" >.pyc</text></g><g class="blink"><text x="-54" y="-14" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="11" font-weight="400" fill="#7aa8ff" text-anchor="start" xml:space="preserve" >0110</text><text x="34" y="22" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="11" font-weight="400" fill="#7aa8ff" text-anchor="start" xml:space="preserve" >1001</text></g></g><text x="117" y="170" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, 'DejaVu Sans', sans-serif" font-size="18" font-weight="800" fill="#f6f0e4" text-anchor="middle" xml:space="preserve" >The Ghost</text><text x="117" y="190" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, 'DejaVu Sans', sans-serif" font-size="10.5" font-weight="700" fill="#7aa8ff" text-anchor="middle" xml:space="preserve" letter-spacing="2">FORGED CACHE</text><text x="117" y="220" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, 'DejaVu Sans', sans-serif" font-size="13.5" font-weight="400" fill="#a79fc0" text-anchor="middle" xml:space="preserve" >Edited no source. A fake</text><text x="117" y="240" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, 'DejaVu Sans', sans-serif" font-size="13.5" font-weight="400" fill="#a79fc0" text-anchor="middle" xml:space="preserve" >compiled file ran instead.</text>
+</svg>
